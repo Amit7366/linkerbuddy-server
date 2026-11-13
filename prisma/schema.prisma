@@ -29,6 +29,9 @@ model User {
   orders        Order[]
   reviews       Review[]
   statusEvents  OrderStatusEvent[] @relation("StatusChangedBy")
+  crmTasks      CrmTask[]          @relation("CrmTaskOwner")
+  crmOwnedLeads Lead[]             @relation("CrmLeadOwner")
+  crmAssignedOrders Order[]        @relation("CrmOrderAssignee")
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 }
@@ -59,10 +62,25 @@ model Lead {
   privacyAcceptedAt DateTime?
   source            String          @default("contact_form")
   status            LeadStatus      @default(NEW)
+  /// Estimated opportunity value in whole US dollars. Null counts as zero.
+  dealValue         Int?
+  country           String?
+  clientType        String?
+  niche             String?
+  channel           String?
+  notes             String?
+  nextFollowUp      DateTime?
+  isCustomer        Boolean         @default(false)
+  ownerId           String?
+  owner             User?           @relation("CrmLeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   userId            String?
   user              User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
   replies           LeadReply[]
   scheduledCalls    ScheduledCall[]
+  crmTasks          CrmTask[]
+  activities        CrmActivity[]
+  quotes            CrmQuote[]
+  crmOrders         Order[]         @relation("CrmOrderLead")
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
@@ -70,6 +88,8 @@ model Lead {
   @@index([status])
   @@index([highValue])
   @@index([source])
+  @@index([ownerId])
+  @@index([isCustomer])
 }
 
 model LeadReply {
@@ -83,6 +103,72 @@ model LeadReply {
   createdAt DateTime @default(now())
 
   @@index([leadId])
+}
+
+enum CrmTaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model CrmTask {
+  id        String          @id @default(cuid())
+  title     String
+  leadId    String?
+  lead      Lead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  ownerId   String?
+  owner     User?           @relation("CrmTaskOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  dueOn     DateTime
+  priority  CrmTaskPriority @default(MEDIUM)
+  done      Boolean         @default(false)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([done, dueOn])
+  @@index([leadId])
+  @@index([ownerId])
+}
+
+model CrmActivity {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  label     String
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+model CrmQuote {
+  id          String         @id @default(cuid())
+  number      String         @unique
+  leadId      String
+  lead        Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  markup      Int            @default(0)
+  amountCents Int
+  status      CrmQuoteStatus @default(DRAFT)
+  note        String?
+  lines       CrmQuoteLine[]
+  order       Order?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([leadId])
+  @@index([status])
+}
+
+model CrmQuoteLine {
+  id         String   @id @default(cuid())
+  quoteId    String
+  quote      CrmQuote @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  listingId  Int
+  domain     String
+  niche      String
+  country    String
+  dr         Int
+  priceCents Int
+
+  @@index([quoteId])
 }
 
 enum CallChannel {
@@ -184,7 +270,10 @@ enum Role {
 enum LeadStatus {
   NEW
   CONTACTED
+  REPLIED
   QUALIFIED
+  PROPOSAL
+  NEGOTIATION
   CONVERTED
   LOST
 }
@@ -239,9 +328,25 @@ enum OrderStatus {
 
 enum PaymentStatus {
   UNPAID
+  PARTIAL
   PAID
   FAILED
   REFUNDED
+}
+
+enum FulfillmentStage {
+  CONFIRMED
+  CONTENT_PENDING
+  PUBLISHER_SUBMITTED
+  LIVE_URL_RECEIVED
+  QC_REVIEW
+  DELIVERED
+}
+
+enum CrmQuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
 }
 
 enum ServiceType {
@@ -291,6 +396,15 @@ model Order {
   user                  User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   status                OrderStatus        @default(PENDING)
   paymentStatus         PaymentStatus      @default(UNPAID)
+  fulfillmentStage      FulfillmentStage?
+  deadline              DateTime?
+  liveUrl               String?
+  assigneeId            String?
+  assignee              User?              @relation("CrmOrderAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  crmLeadId             String?
+  crmLead               Lead?              @relation("CrmOrderLead", fields: [crmLeadId], references: [id], onDelete: SetNull)
+  crmQuoteId            String?            @unique
+  crmQuote              CrmQuote?          @relation(fields: [crmQuoteId], references: [id], onDelete: SetNull)
   stripePaymentIntentId String?            @unique
   currency              String             @default("usd")
   subtotalCents         Int

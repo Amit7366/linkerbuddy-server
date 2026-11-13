@@ -48,7 +48,7 @@ export function hasRole(role: Role, allowed: Role[]): boolean {
 }
 
 export function canAccessCRM(role: Role): boolean {
-  return hasRole(role, [Role.STAFF, Role.ADMIN, Role.SUPER_ADMIN]);
+  return role === Role.SUPER_ADMIN;
 }
 
 export function canAccessSuperAdmin(role: Role): boolean {

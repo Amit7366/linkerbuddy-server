@@ -10,6 +10,7 @@ import { promosRouter } from "@/modules/promos/index.js";
 import { reviewsRouter } from "@/modules/reviews/index.js";
 import { ctaRequestsRouter } from "@/modules/cta-requests/index.js";
 import { dashboardRouter } from "@/modules/dashboard/index.js";
+import { crmRouter } from "@/modules/crm/index.js";
 
 const router = Router();
 
@@ -24,5 +25,6 @@ router.use("/promos", promosRouter);
 router.use("/reviews", reviewsRouter);
 router.use("/cta-requests", ctaRequestsRouter);
 router.use("/dashboard", dashboardRouter);
+router.use("/crm", crmRouter);
 
 export { router as apiRouter };
