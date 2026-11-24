@@ -34,6 +34,13 @@ vi.mock("@/modules/crm/company-settings.js", () => ({ getCompanySettings }));
 vi.mock("@/modules/finance/invoice-recipient.js", () => ({ resolveInvoiceRecipient }));
 vi.mock("@/modules/finance/invoices.js", () => ({ getInvoicePdf }));
 vi.mock("@/lib/mailer.js", () => ({ sendQuietMail }));
+vi.mock("@/lib/email-templates.js", () => ({
+  invoiceOverdueReminderEmail: (input: { invoiceNumber: string }) => ({
+    subject: `Reminder: invoice ${input.invoiceNumber} is overdue`,
+    text: "Overdue reminder",
+    html: "<p>Overdue reminder</p>",
+  }),
+}));
 
 import { sendOverdueReminders } from "./send-overdue-reminders.js";
 
