@@ -32,6 +32,20 @@ model User {
   crmTasks      CrmTask[]          @relation("CrmTaskOwner")
   crmOwnedLeads Lead[]             @relation("CrmLeadOwner")
   crmAssignedOrders Order[]        @relation("CrmOrderAssignee")
+  auditLogs     AuditLog[]
+  teamMemberships TeamMember[]
+  ownedCompanies  Company[]      @relation("CompanyOwner")
+  ownedContacts   Contact[]      @relation("ContactOwner")
+  notes           Note[]
+  attachments     Attachment[]
+  crmActivities   CrmActivity[]  @relation("CrmActivityActor")
+  createdInvoices Invoice[]      @relation("InvoiceCreator")
+  createdPayments ClientPayment[] @relation("PaymentCreator")
+  createdCreditNotes CreditNote[] @relation("CreditNoteCreator")
+  ledgerEntries   FinancialTransaction[] @relation("LedgerCreator")
+  createdExpenses Expense[]      @relation("ExpenseCreator")
+  approvedExpenses Expense[]     @relation("ExpenseApprover")
+  createdRecurringRules RecurringRule[] @relation("RecurringRuleCreator")
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 }
@@ -62,6 +76,8 @@ model Lead {
   privacyAcceptedAt DateTime?
   source            String          @default("contact_form")
   status            LeadStatus      @default(NEW)
+  /// Sum of the stage, budget, and source tables in `src/lib/lead-score.ts`. The client cannot set this.
+  score             Int             @default(0)
   /// Estimated opportunity value in whole US dollars. Null counts as zero.
   dealValue         Int?
   country           String?
@@ -73,6 +89,12 @@ model Lead {
   isCustomer        Boolean         @default(false)
   ownerId           String?
   owner             User?           @relation("CrmLeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  companyId         String?
+  companyAccount    Company?        @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  contactId         String?
+  contactRecord     Contact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  wonReason         String?
+  lostReason        String?
   userId            String?
   user              User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
   replies           LeadReply[]
@@ -81,15 +103,20 @@ model Lead {
   activities        CrmActivity[]
   quotes            CrmQuote[]
   crmOrders         Order[]         @relation("CrmOrderLead")
+  invoices          Invoice[]
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
   @@index([email])
   @@index([status])
+  @@index([score])
   @@index([highValue])
   @@index([source])
   @@index([ownerId])
   @@index([isCustomer])
+  @@index([createdAt])
+  @@index([companyId])
+  @@index([contactId])
 }
 
 model LeadReply {
@@ -119,24 +146,35 @@ model CrmTask {
   ownerId   String?
   owner     User?           @relation("CrmTaskOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   dueOn     DateTime
-  priority  CrmTaskPriority @default(MEDIUM)
-  done      Boolean         @default(false)
-  createdAt DateTime        @default(now())
+  priority    CrmTaskPriority @default(MEDIUM)
+  done        Boolean         @default(false)
+  description String?
+  completedAt DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime        @default(now())
   updatedAt DateTime        @updatedAt
 
   @@index([done, dueOn])
   @@index([leadId])
   @@index([ownerId])
+  @@index([deletedAt])
 }
 
 model CrmActivity {
   id        String   @id @default(cuid())
   leadId    String
   lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// Kept for rows written before type, body, and actor existed.
   label     String
+  type      String?
+  body      String?
+  actorId   String?
+  actor     User?    @relation("CrmActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+  metadata  Json?
   createdAt DateTime @default(now())
 
   @@index([leadId])
+  @@index([actorId])
 }
 
 model CrmQuote {
@@ -150,11 +188,554 @@ model CrmQuote {
   note        String?
   lines       CrmQuoteLine[]
   order       Order?
+  invoices    Invoice[]
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
   @@index([leadId])
   @@index([status])
+  @@index([createdAt])
+}
+
+/// Allocates document numbers. `nextNumber` is the next value to issue.
+model DocumentSequence {
+  key        String   @id
+  prefix     String
+  nextNumber Int
+  padding    Int
+  updatedAt  DateTime @updatedAt
+}
+
+/// Append-only history. Rows are inserted inside the caller's transaction.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+/// Named group used later for team record scope. A user may belong to more than one team.
+model Team {
+  id        String       @id @default(cuid())
+  name      String
+  members   TeamMember[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+}
+
+model TeamMember {
+  id        String   @id @default(cuid())
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([teamId, userId])
+  @@index([userId])
+}
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+}
+
+/// A field added by a super admin. `module` decides which record shows it. No lead column is added.
+model CustomFieldDefinition {
+  id        String             @id @default(cuid())
+  module    String
+  key       String
+  label     String
+  fieldType CustomFieldType
+  required  Boolean            @default(false)
+  values    CustomFieldValue[]
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@unique([module, key])
+  @@index([module])
+}
+
+model CustomFieldValue {
+  id           String                @id @default(cuid())
+  definitionId String
+  definition   CustomFieldDefinition @relation(fields: [definitionId], references: [id], onDelete: Cascade)
+  entityId     String
+  value        Json
+  updatedAt    DateTime              @updatedAt
+
+  @@unique([definitionId, entityId])
+  @@index([entityId])
+}
+
+enum CompanyType {
+  BUYER
+  PUBLISHER
+  BOTH
+  OTHER
+}
+
+/// A client or publisher account. Trash sets `deletedAt`. Lists hide those rows unless asked.
+model Company {
+  id        String      @id @default(cuid())
+  name      String
+  website   String?
+  email     String?
+  phone     String?
+  country   String?
+  type      CompanyType @default(OTHER)
+  parentId  String?
+  parent    Company?    @relation("CompanyParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Company[]   @relation("CompanyParent")
+  ownerId   String?
+  owner     User?       @relation("CompanyOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  notes     String?
+  deletedAt DateTime?
+  contacts      Contact[]
+  leads         Lead[]
+  invoices      Invoice[]
+  payments      ClientPayment[]
+  credit        ClientCredit?
+  ledgerEntries FinancialTransaction[]
+  expenses      Expense[]
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([name])
+  @@index([ownerId])
+  @@index([parentId])
+  @@index([deletedAt])
+}
+
+/// Prepaid client balance from an explicit overpayment. One row per company.
+model ClientCredit {
+  companyId    String   @id
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  balanceCents Int      @default(0)
+  updatedAt    DateTime @updatedAt
+}
+
+enum ContactPointKind {
+  EMAIL
+  PHONE
+}
+
+/// A person who can exist without being a lead. Trash sets `deletedAt`.
+model Contact {
+  id        String         @id @default(cuid())
+  name      String
+  title     String?
+  companyId String?
+  company   Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  ownerId   String?
+  owner     User?          @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  deletedAt DateTime?
+  points    ContactPoint[]
+  leads     Lead[]
+  invoices  Invoice[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([companyId])
+  @@index([name])
+  @@index([ownerId])
+  @@index([deletedAt])
+}
+
+model ContactPoint {
+  id        String           @id @default(cuid())
+  contactId String
+  contact   Contact          @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  kind      ContactPointKind
+  value     String
+  isPrimary Boolean          @default(false)
+
+  @@index([kind, value])
+  @@index([contactId])
+}
+
+/// A correction is a new note. Trash sets `deletedAt` and leaves the row in place.
+model Note {
+  id         String   @id @default(cuid())
+  entityType String
+  entityId   String
+  body       String
+  authorId   String?
+  author     User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  deletedAt  DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([deletedAt])
+}
+
+/// A file on a CRM record. `storageKey` is generated by the server and is not a client path.
+model Attachment {
+  id           String   @id @default(cuid())
+  entityType   String
+  entityId     String
+  filename     String
+  mime         String
+  sizeBytes    Int
+  storageKey   String   @unique
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([uploadedById])
+}
+
+/// Singleton company profile. The only row id is "default".
+model CompanySettings {
+  id               String   @id
+  legalName        String
+  email            String
+  phone            String
+  addressLine1     String
+  addressLine2     String?
+  city             String
+  state            String
+  postalCode       String
+  country          String
+  logoStorageKey   String?
+  currency         String   @default("usd")
+  timezone         String   @default("Asia/Dhaka")
+  dateFormat       String   @default("MMM D, YYYY")
+  invoicePrefix    String   @default("INV")
+  paymentTermsDays Int      @default(14)
+  defaultTaxBps    Int      @default(0)
+  /// Staff list scope. `own` keeps T-017. `team` includes owners who share a team.
+  staffRecordScope String   @default("own")
+  updatedAt        DateTime @updatedAt
+}
+
+enum PaymentMethodType {
+  CASH
+  BANK
+  CARD
+  BKASH
+  NAGAD
+  PAYPAL
+  STRIPE
+  CHEQUE
+  OTHER
+  /// Apply ClientCredit to an invoice without a second cash income ledger row.
+  CREDIT
+}
+
+/// How money is recorded on payments and expenses. Inactive rows stay on history and leave the picker.
+model PaymentMethod {
+  id            String            @id @default(cuid())
+  name          String
+  type          PaymentMethodType
+  details       String?
+  active        Boolean           @default(true)
+  isDefault     Boolean           @default(false)
+  payments      ClientPayment[]
+  ledgerEntries FinancialTransaction[]
+  expenses      Expense[]
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([active])
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  VIEWED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+/// Client bill. `number` stays null until send so abandoned drafts do not burn the sequence.
+model Invoice {
+  id              String        @id @default(cuid())
+  number          String?       @unique
+  status          InvoiceStatus @default(DRAFT)
+  companyId       String
+  company         Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  contactId       String?
+  contact         Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  leadId          String?
+  lead            Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  orderId         String?
+  order           Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  quoteId         String?
+  quote           CrmQuote?     @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  currency        String        @default("usd")
+  issueDate       DateTime      @db.Date
+  dueDate         DateTime      @db.Date
+  notes           String?
+  terms           String?
+  subtotalCents   Int
+  discountCents   Int           @default(0)
+  taxCents        Int           @default(0)
+  totalCents      Int
+  paidCents       Int           @default(0)
+  publicTokenHash String?       @unique
+  viewedAt        DateTime?
+  sentAt          DateTime?
+  cancelledAt     DateTime?
+  createdById     String?
+  createdBy       User?         @relation("InvoiceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  lines           InvoiceLine[]
+  payments        ClientPayment[]
+  creditNotes     CreditNote[]
+  reminders       InvoiceReminder[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([status])
+  @@index([companyId])
+  @@index([dueDate])
+  @@index([orderId])
+  @@index([quoteId])
+  @@index([leadId])
+}
+
+/// One row per overdue reminder email. Cap sends at most once every 7 days per invoice.
+model InvoiceReminder {
+  id        String   @id @default(cuid())
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  sentAt    DateTime @default(now())
+
+  @@index([invoiceId, sentAt])
+  @@index([sentAt])
+}
+
+/// Reduces amount due on an invoice without deleting lines. One income reversal on the ledger.
+model CreditNote {
+  id          String   @id @default(cuid())
+  number      String   @unique
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amountCents Int
+  reason      String
+  createdById String?
+  createdBy   User?    @relation("CreditNoteCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@index([invoiceId])
+  @@index([createdAt])
+}
+
+model InvoiceLine {
+  id             String       @id @default(cuid())
+  invoiceId      String
+  invoice        Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  position       Int
+  description    String
+  quantity       Int
+  unitPriceCents Int
+  discountCents  Int          @default(0)
+  taxBps         Int          @default(0)
+  lineTotalCents Int
+  listingId      Int?
+  serviceType    ServiceType?
+
+  @@index([invoiceId])
+}
+
+enum ClientPaymentKind {
+  PAYMENT
+  REFUND
+}
+
+enum LedgerDirection {
+  INCOME
+  EXPENSE
+}
+
+enum LedgerPolarity {
+  NORMAL
+  REVERSAL
+}
+
+enum LedgerSourceType {
+  PAYMENT
+  REFUND
+  EXPENSE
+  CREDIT_NOTE
+  ADJUSTMENT
+}
+
+/// Cash received or refunded against an invoice. Immutable; a mistake is a refund row.
+model ClientPayment {
+  id               String            @id @default(cuid())
+  invoiceId        String
+  invoice          Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  companyId        String
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  kind             ClientPaymentKind @default(PAYMENT)
+  amountCents      Int
+  paidAt           DateTime
+  paymentMethodId  String
+  paymentMethod    PaymentMethod     @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  reference        String?
+  notes            String?
+  /// Allocated from DocumentSequence key `receipt` on first PDF download.
+  receiptNumber    String?           @unique
+  createdById      String?
+  createdBy        User?             @relation("PaymentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  refundOfId       String?
+  refundOf         ClientPayment?    @relation("PaymentRefund", fields: [refundOfId], references: [id], onDelete: SetNull)
+  refunds          ClientPayment[]   @relation("PaymentRefund")
+  idempotencyKey   String?           @unique
+  createdAt        DateTime          @default(now())
+
+  @@index([invoiceId])
+  @@index([companyId])
+  @@index([paidAt])
+}
+
+/// Immutable ledger. Overview and P&L read this table only. amountCents is always greater than 0.
+model FinancialTransaction {
+  id              String            @id @default(cuid())
+  postedOn        DateTime          @db.Date
+  direction       LedgerDirection
+  polarity        LedgerPolarity    @default(NORMAL)
+  category        String
+  amountCents     Int
+  sourceType      LedgerSourceType
+  sourceId        String
+  companyId       String?
+  company         Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  paymentMethodId String?
+  paymentMethod   PaymentMethod?    @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  createdById     String?
+  createdBy       User?             @relation("LedgerCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  memo            String?
+  createdAt       DateTime          @default(now())
+
+  @@unique([sourceType, sourceId])
+  @@index([postedOn])
+  @@index([direction])
+  @@index([companyId])
+}
+
+enum ExpenseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Picker list. Deactivate leaves historical expenses readable.
+model ExpenseCategory {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  active    Boolean   @default(true)
+  expenses  Expense[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([active])
+}
+
+enum RecurringTarget {
+  INVOICE
+  EXPENSE
+}
+
+enum RecurringInterval {
+  MONTHLY
+}
+
+/// Monthly clone of an expense or invoice draft. Advanced by the daily job.
+model RecurringRule {
+  id          String            @id @default(cuid())
+  target      RecurringTarget
+  interval    RecurringInterval @default(MONTHLY)
+  nextRunOn   DateTime          @db.Date
+  template    Json
+  active      Boolean           @default(true)
+  createdById String?
+  createdBy   User?             @relation("RecurringRuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([target, active, nextRunOn])
+  @@index([nextRunOn])
+}
+
+/// Company spend. CRUD only while PENDING. Approval in F-041 posts the ledger.
+model Expense {
+  id              String           @id @default(cuid())
+  categoryId      String
+  category        ExpenseCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  vendorName      String
+  companyId       String?
+  company         Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  orderId         String?
+  order           Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  amountCents     Int
+  taxCents        Int              @default(0)
+  expenseDate     DateTime         @db.Date
+  paymentMethodId String?
+  paymentMethod   PaymentMethod?   @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  status          ExpenseStatus    @default(PENDING)
+  notes           String?
+  createdById     String?
+  createdBy       User?            @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedById    String?
+  approvedBy      User?            @relation("ExpenseApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  decidedAt       DateTime?
+  deletedAt       DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([status])
+  @@index([expenseDate])
+  @@index([categoryId])
+  @@index([companyId])
+  @@index([deletedAt])
+}
+
+enum AssignmentStrategy {
+  ROUND_ROBIN
+}
+
+/// One pool for public leads and scheduled-call leads. No row means those leads stay unassigned.
+model AssignmentRule {
+  id        String             @id
+  strategy  AssignmentStrategy @default(ROUND_ROBIN)
+  userIds   Json
+  cursor    Int                @default(0)
+  updatedAt DateTime           @updatedAt
+}
+
+model Tag {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  taggings  Tagging[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Tagging {
+  id         String   @id @default(cuid())
+  tagId      String
+  tag        Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  entityType String
+  entityId   String
+  createdAt  DateTime @default(now())
+
+  @@unique([tagId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@index([tagId])
 }
 
 model CrmQuoteLine {
@@ -428,6 +1009,8 @@ model Order {
   items                 OrderItem[]
   statusEvents          OrderStatusEvent[]
   review                Review?
+  invoices              Invoice[]
+  expenses              Expense[]
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
 

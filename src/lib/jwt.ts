@@ -11,6 +11,8 @@ export interface AccessTokenPayload {
 export interface RefreshTokenPayload {
   sub: string;
   jti: string;
+  /** Role at the time this refresh token was issued. Absent on tokens issued before that check. */
+  role?: Role;
 }
 
 export function signAccessToken(payload: AccessTokenPayload): string {

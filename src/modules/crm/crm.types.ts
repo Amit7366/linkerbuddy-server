@@ -8,6 +8,10 @@ export interface CrmTaskItem {
   dueToday: boolean;
   done: boolean;
   priority: CrmTaskPriorityName;
+  description: string | null;
+  completedAt: string | null;
+  ownerId: string | null;
+  leadId: string | null;
   leadLabel: string | null;
   ownerLabel: string | null;
 }

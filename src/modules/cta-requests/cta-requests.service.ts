@@ -1,5 +1,6 @@
 import type { CtaRequest } from "@prisma/client";
 import { AppError } from "@/utils/appError.js";
+import { compareToken } from "@/lib/password.js";
 import { ctaRequestsModel, createWriteToken } from "./cta-requests.model.js";
 import type {
   AttachCtaAnalysisInput,
@@ -84,7 +85,8 @@ export const ctaRequestsService = {
     if (!row.writeTokenHash || row.aiStatus !== "PENDING") {
       throw new AppError("This shortlist request can no longer be updated", 409, "ALREADY_ATTACHED");
     }
-    if (ctaRequestsModel.hashToken(input.writeToken) !== row.writeTokenHash) {
+    const tokenMatches = await compareToken(input.writeToken, row.writeTokenHash);
+    if (!tokenMatches) {
       throw new AppError("Invalid write token", 403, "FORBIDDEN");
     }
 

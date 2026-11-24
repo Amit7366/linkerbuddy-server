@@ -98,3 +98,14 @@ export const reviewsWriteRateLimiter = rateLimit({
     error: { code: "RATE_LIMIT", message: "Too many review submissions, please try again later" },
   },
 });
+
+export const publicInvoiceRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: { code: "RATE_LIMIT", message: "Too many requests, please try again later" },
+  },
+});

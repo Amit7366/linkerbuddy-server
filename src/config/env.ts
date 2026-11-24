@@ -25,6 +25,9 @@ const envSchema = z.object({
   CLOUDFLARE_API_TOKEN: z.string().optional().default(""),
   CLOUDFLARE_ZONE_ID: z.string().optional().default(""),
   CLOUDFLARE_HOSTNAME: z.string().optional().default(""),
+  FILE_STORAGE_DIR: z.string().optional().default(""),
+  /** Shared secret for `POST /api/v1/internal/jobs/daily`. Empty disables the job. */
+  INTERNAL_JOB_SECRET: z.string().optional().default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;

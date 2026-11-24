@@ -11,6 +11,9 @@ import { reviewsRouter } from "@/modules/reviews/index.js";
 import { ctaRequestsRouter } from "@/modules/cta-requests/index.js";
 import { dashboardRouter } from "@/modules/dashboard/index.js";
 import { crmRouter } from "@/modules/crm/index.js";
+import { financeRouter } from "@/modules/finance/index.js";
+import { publicInvoiceRouter } from "@/modules/finance/public-invoices.routes.js";
+import { internalJobsRouter } from "@/modules/internal/index.js";
 
 const router = Router();
 
@@ -26,5 +29,8 @@ router.use("/reviews", reviewsRouter);
 router.use("/cta-requests", ctaRequestsRouter);
 router.use("/dashboard", dashboardRouter);
 router.use("/crm", crmRouter);
+router.use("/finance", financeRouter);
+router.use("/public/invoices", publicInvoiceRouter);
+router.use("/internal/jobs", internalJobsRouter);
 
 export { router as apiRouter };

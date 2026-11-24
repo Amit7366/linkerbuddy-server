@@ -374,6 +374,22 @@ async function main() {
   }
   console.log(`Seeded ${promoSeeds.length} promo codes`);
 
+  const expenseCategories = [
+    { id: "cat_seed_publisher_payout", name: "Publisher payout" },
+    { id: "cat_seed_software", name: "Software" },
+    { id: "cat_seed_advertising", name: "Advertising" },
+    { id: "cat_seed_operations", name: "Operations" },
+    { id: "cat_seed_other", name: "Other" },
+  ] as const;
+  for (const category of expenseCategories) {
+    await prisma.expenseCategory.upsert({
+      where: { name: category.name },
+      update: {},
+      create: { id: category.id, name: category.name, active: true },
+    });
+  }
+  console.log(`Seeded ${expenseCategories.length} expense categories`);
+
   console.log("Seed completed:");
   console.log("  admin@example.com / Admin123! (ADMIN)");
   console.log("  superadmin@example.com / SuperAdmin123! (SUPER_ADMIN)");

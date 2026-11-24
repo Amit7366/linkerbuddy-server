@@ -3,6 +3,8 @@ import type { CreateLeadInput } from "./leads.types.js";
 import type { LeadStatus } from "@prisma/client";
 import { AppError } from "@/utils/appError.js";
 import { env } from "@/config/env.js";
+import { prisma } from "@/lib/prisma.js";
+import { claimRoundRobinOwner } from "@/lib/assignment.js";
 import {
   contactClientEmail,
   contactInternalEmail,
@@ -44,7 +46,10 @@ export const leadsService = {
       throw new AppError("Please agree to the privacy policy", 400, "PRIVACY_REQUIRED");
     }
 
-    const lead = await leadsModel.create(input);
+    const lead = await prisma.$transaction(async (tx) => {
+      const ownerId = await claimRoundRobinOwner(tx);
+      return leadsModel.create({ ...input, ownerId }, tx);
+    });
     const fields = labeledInquiry(lead);
     const crmPath = `/crm/leads/${lead.id}`;
 

@@ -4,11 +4,13 @@ import { AppError } from "@/utils/appError.js";
 import { env } from "@/config/env.js";
 import { companyContact } from "@/config/company.js";
 import { prisma } from "@/lib/prisma.js";
+import { claimRoundRobinOwner } from "@/lib/assignment.js";
 import { buildCallIcs } from "@/lib/ics.js";
 import { calendarInviteAttachment, sendClientAndBusinessEmails } from "@/lib/mailer.js";
 import { callClientEmail, callInternalEmail } from "@/lib/email-templates.js";
 import { addMinutes, formatInZone } from "@/lib/timezone.js";
 import { isHighValueLead } from "./calls.constants.js";
+import { leadScore } from "@/lib/lead-score.js";
 import {
   BOOKING_WINDOW_DAYS,
   BUDGET_LABELS,
@@ -121,6 +123,7 @@ export const callsService = {
         throw new AppError("That time is no longer available", 409, "SLOT_TAKEN");
       }
 
+      const ownerId = await claimRoundRobinOwner(tx);
       const lead = await tx.lead.create({
         data: {
           name: input.name,
@@ -135,7 +138,13 @@ export const callsService = {
           highValue: isHighValueLead(input.purpose, input.monthlyBudget),
           privacyAcceptedAt: new Date(),
           source: "schedule_call",
+          score: leadScore({
+            status: "NEW",
+            source: "schedule_call",
+            monthlyBudget: input.monthlyBudget,
+          }),
           userId: userId ?? null,
+          ...(ownerId ? { ownerId } : {}),
         },
       });
 

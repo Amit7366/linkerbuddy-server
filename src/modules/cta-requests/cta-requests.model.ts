@@ -13,8 +13,6 @@ export function createWriteToken() {
 }
 
 export const ctaRequestsModel = {
-  hashToken,
-
   async create(input: {
     email: string;
     niche: string;

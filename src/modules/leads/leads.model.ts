@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma.js";
 import type { LeadStatus, Prisma } from "@prisma/client";
 import type { CreateLeadInput } from "./leads.types.js";
 import { isHighValueLead } from "@/modules/calls/calls.constants.js";
+import { leadScore } from "@/lib/lead-score.js";
 
 const leadInclude = {
   replies: {
@@ -16,9 +17,12 @@ const leadInclude = {
 };
 
 export const leadsModel = {
-  async create(data: CreateLeadInput) {
+  async create(
+    data: CreateLeadInput & { ownerId?: string | null },
+    db: Prisma.TransactionClient | typeof prisma = prisma,
+  ) {
     const website = data.website?.trim() ? data.website.trim() : null;
-    return prisma.lead.create({
+    return db.lead.create({
       data: {
         name: data.name,
         email: data.email,
@@ -32,7 +36,13 @@ export const leadsModel = {
         highValue: isHighValueLead(data.purpose, data.monthlyBudget),
         privacyAcceptedAt: data.privacyAccepted ? new Date() : null,
         source: data.source ?? "contact_form",
+        score: leadScore({
+          status: "NEW",
+          source: data.source ?? "contact_form",
+          monthlyBudget: data.monthlyBudget,
+        }),
         userId: data.userId ?? null,
+        ...(data.ownerId ? { ownerId: data.ownerId } : {}),
       },
     });
   },
@@ -80,7 +90,17 @@ export const leadsModel = {
   },
 
   async updateStatus(id: string, status: LeadStatus) {
-    return prisma.lead.update({ where: { id }, data: { status } });
+    const current = await prisma.lead.findUnique({
+      where: { id },
+      select: { source: true, monthlyBudget: true },
+    });
+    return prisma.lead.update({
+      where: { id },
+      data: {
+        status,
+        score: leadScore({ status, source: current?.source, monthlyBudget: current?.monthlyBudget }),
+      },
+    });
   },
 
   async createReply(input: {
@@ -89,6 +109,10 @@ export const leadsModel = {
     body: string;
     sentById?: string;
   }) {
+    const current = await prisma.lead.findUnique({
+      where: { id: input.leadId },
+      select: { source: true, monthlyBudget: true },
+    });
     const [reply] = await prisma.$transaction([
       prisma.leadReply.create({
         data: {
@@ -103,7 +127,10 @@ export const leadsModel = {
       }),
       prisma.lead.update({
         where: { id: input.leadId },
-        data: { status: "CONTACTED" },
+        data: {
+          status: "CONTACTED",
+          score: leadScore({ status: "CONTACTED", source: current?.source, monthlyBudget: current?.monthlyBudget }),
+        },
       }),
     ]);
     return reply;

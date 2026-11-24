@@ -34,7 +34,9 @@ COPY --from=builder --chown=api:nodejs /app/dist ./dist
 COPY --from=builder --chown=api:nodejs /app/prisma ./prisma
 COPY --from=builder --chown=api:nodejs /app/package.json ./
 COPY --chown=api:nodejs docker-entrypoint.sh ./
-RUN chmod +x docker-entrypoint.sh
+RUN chmod +x docker-entrypoint.sh \
+  && mkdir -p /app/data/uploads \
+  && chown api:nodejs /app/data/uploads
 
 USER api
 EXPOSE 4000

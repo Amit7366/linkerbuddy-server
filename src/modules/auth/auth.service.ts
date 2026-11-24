@@ -1,10 +1,22 @@
 import { authModel } from "@/modules/auth/auth.model.js";
-import { verifyRefreshToken } from "@/lib/jwt.js";
+import { verifyRefreshToken, type RefreshTokenPayload } from "@/lib/jwt.js";
 import { AppError } from "@/utils/appError.js";
 import type { AuthTokensResponse, AuthUserResponse, LoginInput, RegisterInput } from "./auth.types.js";
 import { randomUUID } from "crypto";
+import type { Role } from "@prisma/client";
 import { getRefreshTokenExpiry, signAccessToken, signRefreshToken } from "@/lib/jwt.js";
 import { comparePassword, hashPassword, hashToken } from "@/lib/password.js";
+
+const ROLES: readonly Role[] = ["CUSTOMER", "STAFF", "ADMIN", "SUPER_ADMIN"];
+
+function isRole(value: unknown): value is Role {
+  return typeof value === "string" && (ROLES as readonly string[]).includes(value);
+}
+
+function issuedRole(payload: RefreshTokenPayload): Role | undefined {
+  if (payload.role === undefined) return undefined;
+  return isRole(payload.role) ? payload.role : undefined;
+}
 
 function toAuthUser(user: {
   id: string;
@@ -32,7 +44,7 @@ async function issueTokens(user: {
     email: user.email,
     role: user.role,
   });
-  const refreshToken = signRefreshToken({ sub: user.id, jti });
+  const refreshToken = signRefreshToken({ sub: user.id, jti, role: user.role });
   const tokenHash = await hashToken(refreshToken);
 
   await authModel.createRefreshToken({
@@ -89,8 +101,9 @@ export const authService = {
   },
 
   async refresh(refreshToken: string): Promise<AuthTokensResponse & { refreshToken: string }> {
+    let payload: RefreshTokenPayload;
     try {
-      verifyRefreshToken(refreshToken);
+      payload = verifyRefreshToken(refreshToken);
     } catch {
       throw new AppError("Invalid refresh token", 401, "INVALID_REFRESH_TOKEN");
     }
@@ -105,7 +118,14 @@ export const authService = {
       throw new AppError("Invalid or expired refresh token", 401, "INVALID_REFRESH_TOKEN");
     }
 
-    const user = matchedToken.user;
+    const user = await authModel.findUserById(payload.sub);
+    const roleAtIssue = payload.role === undefined ? undefined : issuedRole(payload);
+    const roleMismatch = payload.role !== undefined && roleAtIssue !== user?.role;
+    if (!user || payload.sub !== matchedToken.userId || roleMismatch) {
+      await authModel.deleteRefreshToken(matchedToken.id).catch(() => null);
+      throw new AppError("Invalid or expired refresh token", 401, "INVALID_REFRESH_TOKEN");
+    }
+
     await authModel.deleteRefreshToken(matchedToken.id);
     const tokens = await issueTokens(user);
 

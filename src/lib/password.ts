@@ -24,3 +24,14 @@ export async function compareToken(token: string, hash: string): Promise<boolean
     return false;
   }
 }
+
+/** Constant-time compare for plain shared secrets (internal job header, etc.). */
+export function safeEqualSecret(provided: string, expected: string): boolean {
+  const left = Buffer.from(provided);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length) {
+    timingSafeEqual(left, left);
+    return false;
+  }
+  return timingSafeEqual(left, right);
+}

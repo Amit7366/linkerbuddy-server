@@ -2,6 +2,7 @@ import type { LeadStatus, OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma.js";
 import { STAFF_TIMEZONE } from "@/modules/calls/calls.constants.js";
 import { AppError } from "@/utils/appError.js";
+import { ownerWhere, type AccessScope } from "./crm.records.js";
 import type { CrmOverview, CrmTaskItem } from "./crm.types.js";
 
 const OPEN_LEAD_STATUSES: LeadStatus[] = [
@@ -80,6 +81,10 @@ type TaskRow = {
   dueOn: Date;
   done: boolean;
   priority: CrmTaskItem["priority"];
+  description: string | null;
+  completedAt: Date | null;
+  ownerId: string | null;
+  leadId: string | null;
   lead: { company: string | null; name: string } | null;
   owner: { name: string | null; email: string } | null;
 };
@@ -94,6 +99,10 @@ function toTaskItem(task: TaskRow, todayKey: string): CrmTaskItem {
     dueToday: !task.done && dueOn === todayKey,
     done: task.done,
     priority: task.priority,
+    description: task.description,
+    completedAt: task.completedAt?.toISOString() ?? null,
+    ownerId: task.ownerId,
+    leadId: task.leadId,
     leadLabel: leadLabel(task.lead),
     ownerLabel: ownerLabel(task.owner),
   };
@@ -144,12 +153,12 @@ export const crmService = {
         select: { amountCents: true },
       }),
       prisma.crmTask.count({
-        where: { done: false, dueOn: { lt: todayStart } },
+        where: { deletedAt: null, done: false, dueOn: { lt: todayStart } },
       }),
       prisma.crmTask.count({
-        where: { done: false, dueOn: { gte: todayStart, lt: tomorrowStart } },
+        where: { deletedAt: null, done: false, dueOn: { gte: todayStart, lt: tomorrowStart } },
       }),
-      prisma.crmTask.count({ where: { done: false } }),
+      prisma.crmTask.count({ where: { deletedAt: null, done: false } }),
       prisma.lead.groupBy({
         by: ["status"],
         _count: { _all: true },
@@ -263,27 +272,121 @@ export const crmService = {
     };
   },
 
-  async listTasks(params: {
-    limit: number;
-    filter: "open" | "done" | "overdue" | "all";
-  }): Promise<CrmTaskItem[]> {
+  async listTasks(
+    params: {
+      page: number;
+      limit: number;
+      sort: "dueOn" | "-dueOn";
+      filter: "open" | "done" | "overdue" | "all" | "archived";
+      q?: string;
+      trashed?: "1";
+    },
+    access?: AccessScope,
+  ): Promise<{ items: CrmTaskItem[]; tasks: CrmTaskItem[]; page: number; limit: number; total: number }> {
     const todayKey = calendarKey(new Date());
     const todayStart = startOfZonedDay(todayKey);
-    const where =
-      params.filter === "done"
-        ? { done: true }
-        : params.filter === "overdue"
-          ? { done: false, dueOn: { lt: todayStart } }
-          : params.filter === "all"
-            ? {}
-            : { done: false };
-    const tasks = await prisma.crmTask.findMany({
-      where,
-      orderBy: [{ done: "asc" }, { dueOn: "asc" }, { createdAt: "asc" }],
-      take: params.limit,
+    const view = params.trashed === "1" ? "archived" : params.filter;
+    const filterWhere =
+      view === "archived"
+        ? { deletedAt: { not: null } }
+        : view === "done"
+          ? { deletedAt: null, done: true }
+          : view === "overdue"
+            ? { deletedAt: null, done: false, dueOn: { lt: todayStart } }
+            : view === "all"
+              ? { deletedAt: null }
+              : { deletedAt: null, done: false };
+    const q = params.q?.trim();
+    const owner = await ownerWhere(access);
+    const where = {
+      AND: [
+        filterWhere,
+        ...(owner.ownerId ? [owner] : []),
+        ...(q
+          ? [
+              {
+                OR: [
+                  { title: { contains: q, mode: "insensitive" as const } },
+                  { lead: { name: { contains: q, mode: "insensitive" as const } } },
+                  { lead: { company: { contains: q, mode: "insensitive" as const } } },
+                ],
+              },
+            ]
+          : []),
+      ],
+    };
+    const [tasks, total] = await Promise.all([
+      prisma.crmTask.findMany({
+        where,
+        orderBy: [{ done: "asc" }, { dueOn: params.sort.startsWith("-") ? "desc" : "asc" }, { id: "asc" }],
+        skip: (params.page - 1) * params.limit,
+        take: params.limit,
+        include: taskInclude,
+      }),
+      prisma.crmTask.count({ where }),
+    ]);
+    const items = tasks.map((task) => toTaskItem(task, todayKey));
+    return { items, tasks: items, page: params.page, limit: params.limit, total };
+  },
+
+  async getTask(id: string, access?: AccessScope): Promise<CrmTaskItem> {
+    const task = await prisma.crmTask.findFirst({
+      where: { id, deletedAt: null, ...(await ownerWhere(access)) },
       include: taskInclude,
     });
-    return tasks.map((task) => toTaskItem(task, todayKey));
+    if (!task) throw new AppError("Task not found", 404, "NOT_FOUND");
+    return toTaskItem(task, calendarKey(new Date()));
+  },
+
+  async getCalendar(query: { from: string; to: string }, access?: AccessScope) {
+    const owner = await ownerWhere(access);
+    const taskFrom = startOfZonedDay(query.from);
+    const taskTo = addDays(query.to, 1);
+    const [tasks, calls] = await Promise.all([
+      prisma.crmTask.findMany({
+        where: {
+          deletedAt: null,
+          dueOn: { gte: taskFrom, lt: taskTo },
+          ...(owner.ownerId ? { ownerId: owner.ownerId } : {}),
+        },
+        include: taskInclude,
+        orderBy: [{ dueOn: "asc" }, { id: "asc" }],
+      }),
+      prisma.scheduledCall.findMany({
+        where: {
+          startsAt: { gte: addDays(query.from, -1), lt: addDays(query.to, 2) },
+          ...(owner.ownerId ? { lead: { ownerId: owner.ownerId } } : {}),
+        },
+        include: { lead: { select: { id: true, name: true, company: true } } },
+        orderBy: [{ startsAt: "asc" }, { id: "asc" }],
+      }),
+    ]);
+    const taskItems = tasks.map((task) => {
+      const item = toTaskItem(task, calendarKey(new Date()));
+      return {
+        type: "task" as const,
+        id: item.id,
+        title: item.title,
+        date: item.dueOn,
+        done: item.done,
+        leadId: item.leadId,
+        leadLabel: item.leadLabel,
+      };
+    });
+    const callItems = calls
+      .map((call) => ({
+        type: "call" as const,
+        id: call.id,
+        title: `${leadLabel(call.lead) || "Strategy call"} · ${call.channel}`,
+        date: calendarKey(call.startsAt),
+        startsAt: call.startsAt.toISOString(),
+        status: call.status,
+        leadId: call.leadId,
+        leadLabel: leadLabel(call.lead),
+      }))
+      .filter((call) => call.date >= query.from && call.date <= query.to);
+    const items = [...taskItems, ...callItems].sort((left, right) => left.date.localeCompare(right.date) || left.title.localeCompare(right.title));
+    return { from: query.from, to: query.to, items };
   },
 
   async createTask(input: {
@@ -292,6 +395,7 @@ export const crmService = {
     ownerId?: string | null;
     dueOn: string;
     priority: CrmTaskItem["priority"];
+    description?: string | null;
   }): Promise<CrmTaskItem> {
     if (input.leadId) {
       const lead = await prisma.lead.findUnique({ where: { id: input.leadId } });
@@ -304,6 +408,7 @@ export const crmService = {
         ownerId: input.ownerId || null,
         dueOn: startOfZonedDay(input.dueOn),
         priority: input.priority,
+        description: input.description?.trim() || null,
       },
       include: taskInclude,
     });
@@ -315,14 +420,66 @@ export const crmService = {
     return toTaskItem(task, calendarKey(new Date()));
   },
 
-  async updateTask(id: string, done: boolean): Promise<CrmTaskItem> {
-    const existing = await prisma.crmTask.findUnique({ where: { id } });
+  async updateTask(
+    id: string,
+    input: {
+      title?: string;
+      dueOn?: string;
+      ownerId?: string | null;
+      priority?: CrmTaskItem["priority"];
+      description?: string | null;
+      done?: boolean;
+    },
+    access?: AccessScope,
+  ): Promise<CrmTaskItem> {
+    const existing = await prisma.crmTask.findFirst({
+      where: { id, ...(await ownerWhere(access)) },
+    });
     if (!existing) {
       throw new AppError("Task not found", 404, "NOT_FOUND");
     }
+    if (input.ownerId) {
+      const owner = await prisma.user.findUnique({ where: { id: input.ownerId }, select: { id: true } });
+      if (!owner) throw new AppError("Owner not found", 404, "NOT_FOUND");
+    }
+    const description = input.description === undefined ? undefined : input.description?.trim() || null;
     const task = await prisma.crmTask.update({
       where: { id },
-      data: { done },
+      data: {
+        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.dueOn !== undefined ? { dueOn: startOfZonedDay(input.dueOn) } : {}),
+        ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(description !== undefined ? { description } : {}),
+        ...(input.done === undefined
+          ? {}
+          : input.done
+            ? { done: true, ...(existing.completedAt ? {} : { completedAt: new Date() }) }
+            : { done: false, completedAt: null }),
+      },
+      include: taskInclude,
+    });
+    return toTaskItem(task, calendarKey(new Date()));
+  },
+
+  async archiveTask(id: string, access?: AccessScope): Promise<{ id: string; deletedAt: string }> {
+    const existing = await prisma.crmTask.findFirst({
+      where: { id, deletedAt: null, ...(await ownerWhere(access)) },
+    });
+    if (!existing) throw new AppError("Task not found", 404, "NOT_FOUND");
+    const deletedAt = new Date();
+    await prisma.crmTask.update({ where: { id }, data: { deletedAt } });
+    return { id, deletedAt: deletedAt.toISOString() };
+  },
+
+  async restoreTask(id: string, access?: AccessScope): Promise<CrmTaskItem> {
+    const existing = await prisma.crmTask.findFirst({
+      where: { id, deletedAt: { not: null }, ...(await ownerWhere(access)) },
+    });
+    if (!existing) throw new AppError("Task not found", 404, "NOT_FOUND");
+    const task = await prisma.crmTask.update({
+      where: { id },
+      data: { deletedAt: null },
       include: taskInclude,
     });
     return toTaskItem(task, calendarKey(new Date()));

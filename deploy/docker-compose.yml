@@ -21,6 +21,8 @@ services:
     restart: unless-stopped
     env_file:
       - server.env
+    volumes:
+      - api_uploads:/app/data/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -82,3 +84,4 @@ volumes:
   postgres_data:
   caddy_data:
   caddy_config:
+  api_uploads:

@@ -35,3 +35,19 @@ export function authorizePermission(permission: Permission) {
     next();
   };
 }
+
+export function authorizeAnyPermission(...permissions: Permission[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      next(new AppError("Authentication required", 401, "UNAUTHORIZED"));
+      return;
+    }
+
+    if (!permissions.some((permission) => hasPermission(req.user!.role, permission))) {
+      next(new AppError("Insufficient permissions", 403, "FORBIDDEN"));
+      return;
+    }
+
+    next();
+  };
+}

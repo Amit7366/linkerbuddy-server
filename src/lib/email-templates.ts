@@ -665,3 +665,82 @@ export function orderInternalEmail(input: OrderEmailFields): RenderedEmail {
     ...rendered,
   };
 }
+
+export type InvoiceSentEmailFields = {
+  recipientName: string;
+  invoiceNumber: string;
+  issueDate: string;
+  dueDate: string;
+  totalLabel: string;
+  sellerName: string;
+  publicUrl?: string | null;
+};
+
+export function invoiceSentEmail(input: InvoiceSentEmailFields): RenderedEmail {
+  const rendered = renderLayout({
+    preheader: `Invoice ${input.invoiceNumber} from ${input.sellerName} is attached.`,
+    eyebrow: "Invoice",
+    title: `Invoice ${input.invoiceNumber}`,
+    intro: `Hi ${firstName(input.recipientName)},\nPlease find invoice ${input.invoiceNumber} from ${input.sellerName} attached as a PDF.`,
+    details: detailRows(
+      [
+        ["Invoice", input.invoiceNumber, undefined],
+        ["Issued", input.issueDate, undefined],
+        ["Due", input.dueDate, undefined],
+        ["Total", input.totalLabel, undefined],
+      ],
+      true,
+    ),
+    stepsTitle: "How to pay",
+    steps: [
+      "Open the attached PDF for line items and totals.",
+      "Pay by the due date using the terms on the invoice.",
+      "Reply to this email if anything looks wrong.",
+    ],
+    cta: input.publicUrl ? { label: "View invoice", href: input.publicUrl } : undefined,
+    closing: `Best regards,\n${input.sellerName}`,
+  });
+
+  return {
+    subject: `Invoice ${input.invoiceNumber} from ${input.sellerName}`,
+    ...rendered,
+  };
+}
+
+export type InvoiceOverdueReminderEmailFields = {
+  recipientName: string;
+  invoiceNumber: string;
+  dueDate: string;
+  balanceLabel: string;
+  totalLabel: string;
+  sellerName: string;
+};
+
+export function invoiceOverdueReminderEmail(input: InvoiceOverdueReminderEmailFields): RenderedEmail {
+  const rendered = renderLayout({
+    preheader: `Invoice ${input.invoiceNumber} is past due. Balance ${input.balanceLabel}.`,
+    eyebrow: "Payment reminder",
+    title: `Invoice ${input.invoiceNumber} is overdue`,
+    intro: `Hi ${firstName(input.recipientName)},\nThis is a reminder that invoice ${input.invoiceNumber} from ${input.sellerName} was due on ${input.dueDate} and still has an open balance.`,
+    details: detailRows(
+      [
+        ["Invoice", input.invoiceNumber, undefined],
+        ["Due", input.dueDate, undefined],
+        ["Invoice total", input.totalLabel, undefined],
+        ["Amount due", input.balanceLabel, undefined],
+      ],
+      true,
+    ),
+    stepsTitle: "What to do next",
+    steps: [
+      "Pay the outstanding balance as soon as you can.",
+      "Reply to this email if you already paid or need updated payment details.",
+    ],
+    closing: `Best regards,\n${input.sellerName}`,
+  });
+
+  return {
+    subject: `Reminder: invoice ${input.invoiceNumber} is overdue`,
+    ...rendered,
+  };
+}
