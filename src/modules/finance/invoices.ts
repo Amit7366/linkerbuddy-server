@@ -2,11 +2,11 @@ import type { Invoice, InvoiceLine, InvoiceStatus, Lead, Prisma, Role } from "@p
 import { prisma } from "@/lib/prisma.js";
 import { recordAudit } from "@/lib/audit.js";
 import { allocateNumber } from "@/lib/document-sequence.js";
-import { invoiceSentEmail } from "@/lib/email-templates.js";
 import { sendQuietMail } from "@/lib/mailer.js";
 import { hasPermission } from "@/lib/permissions.js";
 import { AppError } from "@/utils/appError.js";
 import { getCompanySettings } from "@/modules/crm/company-settings.js";
+import { renderInvoiceSentEmail } from "@/modules/crm/email-templates.js";
 import { addOneMonthKey, dateKeyFromUtcDate } from "@/lib/calendar-date.js";
 import { invoicePdfFilename, renderInvoicePdf } from "./invoice-pdf.js";
 import { resolveInvoiceRecipient } from "./invoice-recipient.js";
@@ -619,11 +619,11 @@ export async function createInvoiceFromOrder(
   return created;
 }
 
-function canReadAllInvoices(role: Role) {
+export function canReadAllInvoices(role: Role) {
   return hasPermission(role, "finance:read") || hasPermission(role, "finance:write");
 }
 
-function ownInvoiceWhere(userId: string): Prisma.InvoiceWhereInput {
+export function ownInvoiceWhere(userId: string): Prisma.InvoiceWhereInput {
   return {
     OR: [{ createdById: userId }, { lead: { is: { ownerId: userId } } }],
   };
@@ -835,7 +835,7 @@ export async function sendInvoice(id: string, actor: Actor, viewer: Viewer): Pro
     try {
       const { buffer, filename } = await getInvoicePdf(id, viewer);
       const settings = await getCompanySettings();
-      const copy = invoiceSentEmail({
+      const copy = await renderInvoiceSentEmail({
         recipientName: recipient.name,
         invoiceNumber: sent.number ?? "Invoice",
         issueDate: sent.issueDate,

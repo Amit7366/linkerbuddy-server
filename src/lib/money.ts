@@ -30,3 +30,13 @@ export function assertCents(value: number): number {
   }
   return value;
 }
+
+/** Display label for integer cents, e.g. 4900 + "usd" → "$49.00". Unknown codes fall back to "49.00 XYZ". */
+export function formatMoneyLabel(cents: number, currency = "usd"): string {
+  const code = currency.trim().toUpperCase() || "USD";
+  try {
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: code }).format(cents / 100);
+  } catch {
+    return `${(cents / 100).toFixed(2)} ${code}`;
+  }
+}

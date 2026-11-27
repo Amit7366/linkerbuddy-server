@@ -28,6 +28,11 @@ const envSchema = z.object({
   FILE_STORAGE_DIR: z.string().optional().default(""),
   /** Shared secret for `POST /api/v1/internal/jobs/daily`. Empty disables the job. */
   INTERNAL_JOB_SECRET: z.string().optional().default(""),
+  /** Shared secret from the Next.js auth proxy. When it matches, rate limits trust `X-Client-IP`. Empty ignores the header. */
+  AUTH_PROXY_SECRET: z.string().optional().default(""),
+  /** Public base of this API, e.g. https://api.example.com/api/v1. When set, campaign mail offers
+   * one-click unsubscribe (RFC 8058) to mail apps; the link in the email works either way. */
+  PUBLIC_API_URL: z.string().url().optional().or(z.literal("")).default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;

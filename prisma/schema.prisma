@@ -10,44 +10,58 @@ datasource db {
 // ─── Phase 1 ───────────────────────────────────────────────────────────────
 
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
-  passwordHash  String
-  name          String?
-  role          Role           @default(CUSTOMER)
-  phone         String?
-  company       String?
-  addressLine1  String?
-  addressLine2  String?
-  city          String?
-  state         String?
-  postalCode    String?
-  country       String?
-  refreshTokens RefreshToken[]
-  leads         Lead[]
-  leadReplies   LeadReply[]        @relation("LeadReplySentBy")
-  orders        Order[]
-  reviews       Review[]
-  statusEvents  OrderStatusEvent[] @relation("StatusChangedBy")
-  crmTasks      CrmTask[]          @relation("CrmTaskOwner")
-  crmOwnedLeads Lead[]             @relation("CrmLeadOwner")
-  crmAssignedOrders Order[]        @relation("CrmOrderAssignee")
-  auditLogs     AuditLog[]
-  teamMemberships TeamMember[]
-  ownedCompanies  Company[]      @relation("CompanyOwner")
-  ownedContacts   Contact[]      @relation("ContactOwner")
-  notes           Note[]
-  attachments     Attachment[]
-  crmActivities   CrmActivity[]  @relation("CrmActivityActor")
-  createdInvoices Invoice[]      @relation("InvoiceCreator")
-  createdPayments ClientPayment[] @relation("PaymentCreator")
-  createdCreditNotes CreditNote[] @relation("CreditNoteCreator")
-  ledgerEntries   FinancialTransaction[] @relation("LedgerCreator")
-  createdExpenses Expense[]      @relation("ExpenseCreator")
-  approvedExpenses Expense[]     @relation("ExpenseApprover")
-  createdRecurringRules RecurringRule[] @relation("RecurringRuleCreator")
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  id                    String                 @id @default(cuid())
+  email                 String                 @unique
+  passwordHash          String
+  name                  String?
+  role                  Role                   @default(CUSTOMER)
+  phone                 String?
+  company               String?
+  addressLine1          String?
+  addressLine2          String?
+  city                  String?
+  state                 String?
+  postalCode            String?
+  country               String?
+  refreshTokens         RefreshToken[]
+  leads                 Lead[]
+  leadReplies           LeadReply[]            @relation("LeadReplySentBy")
+  orders                Order[]
+  reviews               Review[]
+  statusEvents          OrderStatusEvent[]     @relation("StatusChangedBy")
+  crmTasks              CrmTask[]              @relation("CrmTaskOwner")
+  crmOwnedLeads         Lead[]                 @relation("CrmLeadOwner")
+  crmAssignedOrders     Order[]                @relation("CrmOrderAssignee")
+  auditLogs             AuditLog[]
+  teamMemberships       TeamMember[]
+  ownedCompanies        Company[]              @relation("CompanyOwner")
+  ownedContacts         Contact[]              @relation("ContactOwner")
+  notes                 Note[]
+  attachments           Attachment[]
+  crmActivities         CrmActivity[]          @relation("CrmActivityActor")
+  createdInvoices       Invoice[]              @relation("InvoiceCreator")
+  createdPayments       ClientPayment[]        @relation("PaymentCreator")
+  createdCreditNotes    CreditNote[]           @relation("CreditNoteCreator")
+  ledgerEntries         FinancialTransaction[] @relation("LedgerCreator")
+  createdExpenses       Expense[]              @relation("ExpenseCreator")
+  approvedExpenses      Expense[]              @relation("ExpenseApprover")
+  createdRecurringRules RecurringRule[]        @relation("RecurringRuleCreator")
+  updatedEmailTemplates EmailTemplate[]        @relation("EmailTemplateEditor")
+  notifications         Notification[]
+  savedReports          SavedReport[]
+  savedViews            SavedView[]
+  comments              Comment[]              @relation("CommentAuthor")
+  commentMentions       CommentMention[]
+  createdWorkflows      Workflow[]             @relation("WorkflowCreator")
+  assignedTickets       Ticket[]               @relation("TicketAssignee")
+  createdTickets        Ticket[]               @relation("TicketCreator")
+  ticketMessages        TicketMessage[]        @relation("TicketMessageAuthor")
+  quotas                Quota[]                @relation("UserQuotas")
+  quotasCreated         Quota[]                @relation("QuotaCreator")
+  apiKeysCreated        ApiKey[]               @relation("ApiKeyCreator")
+  apiKeysRevoked        ApiKey[]               @relation("ApiKeyRevoker")
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
 }
 
 model RefreshToken {
@@ -95,6 +109,9 @@ model Lead {
   contactRecord     Contact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
   wonReason         String?
   lostReason        String?
+  /// When the lead last moved to CONVERTED (Won). Set and cleared by the `lead_won_at` database
+  /// trigger on every write, so all code paths agree. Quota progress (F-062) counts won value by it.
+  wonAt             DateTime?
   userId            String?
   user              User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
   replies           LeadReply[]
@@ -117,6 +134,7 @@ model Lead {
   @@index([createdAt])
   @@index([companyId])
   @@index([contactId])
+  @@index([wonAt])
 }
 
 model LeadReply {
@@ -139,20 +157,20 @@ enum CrmTaskPriority {
 }
 
 model CrmTask {
-  id        String          @id @default(cuid())
-  title     String
-  leadId    String?
-  lead      Lead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
-  ownerId   String?
-  owner     User?           @relation("CrmTaskOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  dueOn     DateTime
+  id          String          @id @default(cuid())
+  title       String
+  leadId      String?
+  lead        Lead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  ownerId     String?
+  owner       User?           @relation("CrmTaskOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  dueOn       DateTime
   priority    CrmTaskPriority @default(MEDIUM)
   done        Boolean         @default(false)
   description String?
   completedAt DateTime?
   deletedAt   DateTime?
   createdAt   DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  updatedAt   DateTime        @updatedAt
 
   @@index([done, dueOn])
   @@index([leadId])
@@ -228,6 +246,7 @@ model Team {
   id        String       @id @default(cuid())
   name      String
   members   TeamMember[]
+  quotas    Quota[]
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 }
@@ -286,20 +305,20 @@ enum CompanyType {
 
 /// A client or publisher account. Trash sets `deletedAt`. Lists hide those rows unless asked.
 model Company {
-  id        String      @id @default(cuid())
-  name      String
-  website   String?
-  email     String?
-  phone     String?
-  country   String?
-  type      CompanyType @default(OTHER)
-  parentId  String?
-  parent    Company?    @relation("CompanyParent", fields: [parentId], references: [id], onDelete: SetNull)
-  children  Company[]   @relation("CompanyParent")
-  ownerId   String?
-  owner     User?       @relation("CompanyOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  notes     String?
-  deletedAt DateTime?
+  id            String                 @id @default(cuid())
+  name          String
+  website       String?
+  email         String?
+  phone         String?
+  country       String?
+  type          CompanyType            @default(OTHER)
+  parentId      String?
+  parent        Company?               @relation("CompanyParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children      Company[]              @relation("CompanyParent")
+  ownerId       String?
+  owner         User?                  @relation("CompanyOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  notes         String?
+  deletedAt     DateTime?
   contacts      Contact[]
   leads         Lead[]
   invoices      Invoice[]
@@ -307,8 +326,9 @@ model Company {
   credit        ClientCredit?
   ledgerEntries FinancialTransaction[]
   expenses      Expense[]
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
+  tickets       Ticket[]
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
 
   @@index([name])
   @@index([ownerId])
@@ -331,19 +351,21 @@ enum ContactPointKind {
 
 /// A person who can exist without being a lead. Trash sets `deletedAt`.
 model Contact {
-  id        String         @id @default(cuid())
+  id        String           @id @default(cuid())
   name      String
   title     String?
   companyId String?
-  company   Company?       @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  company   Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
   ownerId   String?
-  owner     User?          @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  owner     User?            @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   deletedAt DateTime?
   points    ContactPoint[]
   leads     Lead[]
   invoices  Invoice[]
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  tickets   Ticket[]
+  campaigns CampaignMember[]
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
 
   @@index([companyId])
   @@index([name])
@@ -365,14 +387,14 @@ model ContactPoint {
 
 /// A correction is a new note. Trash sets `deletedAt` and leaves the row in place.
 model Note {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   entityType String
   entityId   String
   body       String
   authorId   String?
-  author     User?    @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  author     User?     @relation(fields: [authorId], references: [id], onDelete: SetNull)
   deletedAt  DateTime?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@index([entityType, entityId])
   @@index([deletedAt])
@@ -435,17 +457,17 @@ enum PaymentMethodType {
 
 /// How money is recorded on payments and expenses. Inactive rows stay on history and leave the picker.
 model PaymentMethod {
-  id            String            @id @default(cuid())
+  id            String                 @id @default(cuid())
   name          String
   type          PaymentMethodType
   details       String?
-  active        Boolean           @default(true)
-  isDefault     Boolean           @default(false)
+  active        Boolean                @default(true)
+  isDefault     Boolean                @default(false)
   payments      ClientPayment[]
   ledgerEntries FinancialTransaction[]
   expenses      Expense[]
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
 
   @@index([active])
 }
@@ -462,41 +484,41 @@ enum InvoiceStatus {
 
 /// Client bill. `number` stays null until send so abandoned drafts do not burn the sequence.
 model Invoice {
-  id              String        @id @default(cuid())
-  number          String?       @unique
-  status          InvoiceStatus @default(DRAFT)
+  id              String            @id @default(cuid())
+  number          String?           @unique
+  status          InvoiceStatus     @default(DRAFT)
   companyId       String
-  company         Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
   contactId       String?
-  contact         Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  contact         Contact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
   leadId          String?
-  lead            Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  lead            Lead?             @relation(fields: [leadId], references: [id], onDelete: SetNull)
   orderId         String?
-  order           Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  order           Order?            @relation(fields: [orderId], references: [id], onDelete: SetNull)
   quoteId         String?
-  quote           CrmQuote?     @relation(fields: [quoteId], references: [id], onDelete: SetNull)
-  currency        String        @default("usd")
-  issueDate       DateTime      @db.Date
-  dueDate         DateTime      @db.Date
+  quote           CrmQuote?         @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  currency        String            @default("usd")
+  issueDate       DateTime          @db.Date
+  dueDate         DateTime          @db.Date
   notes           String?
   terms           String?
   subtotalCents   Int
-  discountCents   Int           @default(0)
-  taxCents        Int           @default(0)
+  discountCents   Int               @default(0)
+  taxCents        Int               @default(0)
   totalCents      Int
-  paidCents       Int           @default(0)
-  publicTokenHash String?       @unique
+  paidCents       Int               @default(0)
+  publicTokenHash String?           @unique
   viewedAt        DateTime?
   sentAt          DateTime?
   cancelledAt     DateTime?
   createdById     String?
-  createdBy       User?         @relation("InvoiceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy       User?             @relation("InvoiceCreator", fields: [createdById], references: [id], onDelete: SetNull)
   lines           InvoiceLine[]
   payments        ClientPayment[]
   creditNotes     CreditNote[]
   reminders       InvoiceReminder[]
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   @@index([status])
   @@index([companyId])
@@ -575,27 +597,27 @@ enum LedgerSourceType {
 
 /// Cash received or refunded against an invoice. Immutable; a mistake is a refund row.
 model ClientPayment {
-  id               String            @id @default(cuid())
-  invoiceId        String
-  invoice          Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
-  companyId        String
-  company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  kind             ClientPaymentKind @default(PAYMENT)
-  amountCents      Int
-  paidAt           DateTime
-  paymentMethodId  String
-  paymentMethod    PaymentMethod     @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
-  reference        String?
-  notes            String?
+  id              String            @id @default(cuid())
+  invoiceId       String
+  invoice         Invoice           @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  companyId       String
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  kind            ClientPaymentKind @default(PAYMENT)
+  amountCents     Int
+  paidAt          DateTime
+  paymentMethodId String
+  paymentMethod   PaymentMethod     @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  reference       String?
+  notes           String?
   /// Allocated from DocumentSequence key `receipt` on first PDF download.
-  receiptNumber    String?           @unique
-  createdById      String?
-  createdBy        User?             @relation("PaymentCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  refundOfId       String?
-  refundOf         ClientPayment?    @relation("PaymentRefund", fields: [refundOfId], references: [id], onDelete: SetNull)
-  refunds          ClientPayment[]   @relation("PaymentRefund")
-  idempotencyKey   String?           @unique
-  createdAt        DateTime          @default(now())
+  receiptNumber   String?           @unique
+  createdById     String?
+  createdBy       User?             @relation("PaymentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  refundOfId      String?
+  refundOf        ClientPayment?    @relation("PaymentRefund", fields: [refundOfId], references: [id], onDelete: SetNull)
+  refunds         ClientPayment[]   @relation("PaymentRefund")
+  idempotencyKey  String?           @unique
+  createdAt       DateTime          @default(now())
 
   @@index([invoiceId])
   @@index([companyId])
@@ -604,22 +626,22 @@ model ClientPayment {
 
 /// Immutable ledger. Overview and P&L read this table only. amountCents is always greater than 0.
 model FinancialTransaction {
-  id              String            @id @default(cuid())
-  postedOn        DateTime          @db.Date
+  id              String           @id @default(cuid())
+  postedOn        DateTime         @db.Date
   direction       LedgerDirection
-  polarity        LedgerPolarity    @default(NORMAL)
+  polarity        LedgerPolarity   @default(NORMAL)
   category        String
   amountCents     Int
   sourceType      LedgerSourceType
   sourceId        String
   companyId       String?
-  company         Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  company         Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
   paymentMethodId String?
-  paymentMethod   PaymentMethod?    @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  paymentMethod   PaymentMethod?   @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
   createdById     String?
-  createdBy       User?             @relation("LedgerCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy       User?            @relation("LedgerCreator", fields: [createdById], references: [id], onDelete: SetNull)
   memo            String?
-  createdAt       DateTime          @default(now())
+  createdAt       DateTime         @default(now())
 
   @@unique([sourceType, sourceId])
   @@index([postedOn])
@@ -673,29 +695,29 @@ model RecurringRule {
 
 /// Company spend. CRUD only while PENDING. Approval in F-041 posts the ledger.
 model Expense {
-  id              String           @id @default(cuid())
+  id              String          @id @default(cuid())
   categoryId      String
-  category        ExpenseCategory  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  category        ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   vendorName      String
   companyId       String?
-  company         Company?         @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  company         Company?        @relation(fields: [companyId], references: [id], onDelete: SetNull)
   orderId         String?
-  order           Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  order           Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
   amountCents     Int
-  taxCents        Int              @default(0)
-  expenseDate     DateTime         @db.Date
+  taxCents        Int             @default(0)
+  expenseDate     DateTime        @db.Date
   paymentMethodId String?
-  paymentMethod   PaymentMethod?   @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
-  status          ExpenseStatus    @default(PENDING)
+  paymentMethod   PaymentMethod?  @relation(fields: [paymentMethodId], references: [id], onDelete: Restrict)
+  status          ExpenseStatus   @default(PENDING)
   notes           String?
   createdById     String?
-  createdBy       User?            @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy       User?           @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: SetNull)
   approvedById    String?
-  approvedBy      User?            @relation("ExpenseApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedBy      User?           @relation("ExpenseApprover", fields: [approvedById], references: [id], onDelete: SetNull)
   decidedAt       DateTime?
   deletedAt       DateTime?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   @@index([status])
   @@index([expenseDate])
@@ -797,42 +819,42 @@ model AvailabilityRule {
 }
 
 model AvailabilityBlock {
-  id        String   @id @default(cuid())
-  startsAt  DateTime
-  endsAt    DateTime
-  reason    String?
+  id       String   @id @default(cuid())
+  startsAt DateTime
+  endsAt   DateTime
+  reason   String?
 }
 
 model MarketplaceListing {
-  id                   Int      @id @default(autoincrement())
-  domain               String   @unique
-  niche                String
-  da                   Int
-  dr                   Int
-  traffic              Int
-  trafficSources       String[] @default([])
-  country              String
-  dofollow             Boolean  @default(true)
-  maxDofollow          Int
-  guestPostRegular     Int      @default(0)
-  guestPostGray        Int      @default(0)
-  linkInsertRegular    Int      @default(0)
-  linkInsertGray       Int      @default(0)
-  brandPromotionRegular Int     @default(0)
-  brandPromotionGray   Int      @default(0)
-  pressNewsRegular     Int      @default(0)
-  pressNewsGray        Int      @default(0)
-  sidebarLinkRegular   Int      @default(0)
-  sidebarLinkGray      Int      @default(0)
-  bannerAdsRegular     Int      @default(0)
-  bannerAdsGray        Int      @default(0)
-  tat                  String
-  samplePostUrls       String[] @default([])
-  note                 String   @default("")
-  owner                String
-  trend                String
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  id                    Int      @id @default(autoincrement())
+  domain                String   @unique
+  niche                 String
+  da                    Int
+  dr                    Int
+  traffic               Int
+  trafficSources        String[] @default([])
+  country               String
+  dofollow              Boolean  @default(true)
+  maxDofollow           Int
+  guestPostRegular      Int      @default(0)
+  guestPostGray         Int      @default(0)
+  linkInsertRegular     Int      @default(0)
+  linkInsertGray        Int      @default(0)
+  brandPromotionRegular Int      @default(0)
+  brandPromotionGray    Int      @default(0)
+  pressNewsRegular      Int      @default(0)
+  pressNewsGray         Int      @default(0)
+  sidebarLinkRegular    Int      @default(0)
+  sidebarLinkGray       Int      @default(0)
+  bannerAdsRegular      Int      @default(0)
+  bannerAdsGray         Int      @default(0)
+  tat                   String
+  samplePostUrls        String[] @default([])
+  note                  String   @default("")
+  owner                 String
+  trend                 String
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   @@index([niche])
   @@index([country])
@@ -872,20 +894,20 @@ enum CtaAiStatus {
 }
 
 model CtaRequest {
-  id             String           @id @default(cuid())
-  email          String
-  niche          String
-  budget         String
-  status         CtaRequestStatus @default(NEW)
-  aiStatus       CtaAiStatus      @default(PENDING)
-  writeTokenHash String?
-  summary        String?
-  strategy       String?
-  tips           Json?
+  id              String           @id @default(cuid())
+  email           String
+  niche           String
+  budget          String
+  status          CtaRequestStatus @default(NEW)
+  aiStatus        CtaAiStatus      @default(PENDING)
+  writeTokenHash  String?
+  summary         String?
+  strategy        String?
+  tips            Json?
   recommendations Json?
-  aiError        String?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  aiError         String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   @@index([email])
   @@index([status])
@@ -950,22 +972,22 @@ enum PromoDiscountType {
 }
 
 model PromoCode {
-  id               String             @id @default(cuid())
-  code             String             @unique
+  id               String            @id @default(cuid())
+  code             String            @unique
   description      String?
   type             PromoDiscountType
   /// PERCENT: 1–100. FIXED: amount in cents.
   value            Int
-  minOrderCents    Int                @default(0)
+  minOrderCents    Int               @default(0)
   maxDiscountCents Int?
   maxUses          Int?
-  usedCount        Int                @default(0)
+  usedCount        Int               @default(0)
   startsAt         DateTime?
   endsAt           DateTime?
-  active           Boolean            @default(true)
+  active           Boolean           @default(true)
   orders           Order[]
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@index([active])
 }
@@ -1069,4 +1091,394 @@ model OrderStatusEvent {
   createdAt   DateTime     @default(now())
 
   @@index([orderId])
+}
+
+/// Editable subject and body for client mail (F-050). `key` is one of the keys in
+/// `src/lib/email-template-tokens.ts`. A missing row falls back to the TypeScript template.
+model EmailTemplate {
+  key         String   @id
+  subject     String
+  body        String
+  updatedById String?
+  updatedBy   User?    @relation("EmailTemplateEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt   DateTime @updatedAt
+}
+
+/// In-app notification for one user (F-051). Each user reads only their own rows.
+/// Writers (task assigned, expense awaiting approval, ...) call `createNotification`.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String?
+  href      String?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+/// Internal comment on a Lead, Company, or Invoice (F-052). Append-only. Never rendered on
+/// client-facing documents such as the invoice PDF or the public invoice page.
+model Comment {
+  id         String           @id @default(cuid())
+  entityType String
+  entityId   String
+  body       String
+  authorId   String?
+  author     User?            @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  createdAt  DateTime         @default(now())
+  mentions   CommentMention[]
+
+  @@index([entityType, entityId, createdAt])
+}
+
+/// A user explicitly picked in the comment composer. Drives the mention notification.
+model CommentMention {
+  commentId String
+  comment   Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([commentId, userId])
+  @@index([userId])
+}
+
+enum WorkflowTrigger {
+  LEAD_WON
+  INVOICE_OVERDUE
+  EXPENSE_APPROVED
+}
+
+/// Automation rule (F-053). `actions` is a validated array of fixed action types defined in
+/// `src/modules/crm/workflow-definitions.ts`; it never holds code. `conditions` is reserved
+/// and must be an empty object until a condition type is added.
+model Workflow {
+  id          String          @id @default(cuid())
+  name        String
+  trigger     WorkflowTrigger
+  conditions  Json            @default("{}")
+  actions     Json
+  active      Boolean         @default(true)
+  createdById String?
+  createdBy   User?           @relation("WorkflowCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  runs        WorkflowRun[]
+
+  @@index([trigger, active])
+}
+
+/// One run of one workflow rule for one record. The unique key makes a rule fire at most once
+/// per record, so converting the same lead twice (or won → lost → won) never repeats actions.
+model WorkflowRun {
+  id         String          @id @default(cuid())
+  workflowId String
+  workflow   Workflow        @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  trigger    WorkflowTrigger
+  entityType String
+  entityId   String
+  /// What each action did, e.g. `[{ "type": "CREATE_TASK", "taskId": "..." }]`.
+  result     Json
+  createdAt  DateTime        @default(now())
+
+  @@unique([workflowId, entityType, entityId])
+  @@index([entityType, entityId])
+}
+
+/// A saved custom report (F-056). `definition` is validated against a fixed whitelist of
+/// sources, group-by fields, and filters in `crm/saved-reports.ts`; it is data, never SQL.
+/// V1 is creator-only: a user lists and runs only their own rows.
+model SavedReport {
+  id         String                @id @default(cuid())
+  userId     String
+  user       User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  definition Json
+  /// F-057: WEEKLY emails the CSV to the creator once per week (Monday in the staff timezone).
+  schedule   ReportSchedule?
+  deliveries SavedReportDelivery[]
+  createdAt  DateTime              @default(now())
+  updatedAt  DateTime              @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([schedule])
+}
+
+enum ReportSchedule {
+  WEEKLY
+}
+
+/// One scheduled email of a saved report. `weekKey` is the Monday (YYYY-MM-DD, staff timezone)
+/// of the week it covers; the unique key means a schedule sends at most once per week even when
+/// the daily job runs twice. A row is claimed before sending and removed if the send fails.
+model SavedReportDelivery {
+  id            String      @id @default(cuid())
+  savedReportId String
+  savedReport   SavedReport @relation(fields: [savedReportId], references: [id], onDelete: Cascade)
+  weekKey       String
+  sentAt        DateTime    @default(now())
+
+  @@unique([savedReportId, weekKey])
+}
+
+enum SavedViewModule {
+  LEADS
+  INVOICES
+}
+
+/// F-059 / T-093: a person's named list filter and hidden columns for one list page.
+model SavedView {
+  id        String          @id @default(cuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module    SavedViewModule
+  name      String
+  filters   Json
+  columns   Json
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@unique([userId, module, name])
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+/// F-060: a ticket only moves forward along OPEN → PENDING → RESOLVED → CLOSED.
+enum TicketStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+/// F-060 / T-095: a support case with a thread. SLA is a due time, not a calendar engine.
+model Ticket {
+  id          String          @id @default(cuid())
+  number      String          @unique
+  subject     String
+  companyId   String?
+  company     Company?        @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  contactId   String?
+  contact     Contact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  priority    TicketPriority  @default(MEDIUM)
+  status      TicketStatus    @default(OPEN)
+  assigneeId  String?
+  assignee    User?           @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdById String?
+  createdBy   User?           @relation("TicketCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  slaDueAt    DateTime?
+  resolvedAt  DateTime?
+  closedAt    DateTime?
+  messages    TicketMessage[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([status, slaDueAt])
+  @@index([assigneeId])
+  @@index([createdById])
+  @@index([companyId])
+}
+
+/// `internal` notes are for staff only and must never reach a client-facing view.
+model TicketMessage {
+  id        String   @id @default(cuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  body      String
+  authorId  String?
+  author    User?    @relation("TicketMessageAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  internal  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+/// F-062 / T-098: a monthly sales target for one user or one team (exactly one is set; a CHECK
+/// constraint enforces it). `periodStart` is the first day and `periodEnd` the last day of the month.
+model Quota {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation("UserQuotas", fields: [userId], references: [id], onDelete: Cascade)
+  teamId      String?
+  team        Team?    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  periodStart DateTime @db.Date
+  periodEnd   DateTime @db.Date
+  targetCents Int
+  createdById String?
+  createdBy   User?    @relation("QuotaCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, periodStart])
+  @@unique([teamId, periodStart])
+  @@index([periodStart])
+}
+
+/// F-063 / T-099: a server-to-server key for creating leads. Only the SHA-256 hash of the raw key
+/// is stored; `prefix` (the first characters, e.g. `lb_live_Ab12`) is kept so people can tell keys
+/// apart. A revoked key stays for the audit trail and is rejected.
+model ApiKey {
+  id          String    @id @default(cuid())
+  name        String
+  prefix      String
+  keyHash     String    @unique
+  createdById String?
+  createdBy   User?     @relation("ApiKeyCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("ApiKeyRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+
+  @@index([revokedAt])
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  SENDING
+  SUCCEEDED
+  FAILED
+}
+
+/// F-063 / T-100: a URL that receives `invoice.paid` and `lead.converted` events. `secret` signs each
+/// delivery with HMAC-SHA256, so it is kept as is (a hash cannot sign); the API returns it only in the
+/// response that creates the endpoint. `secretPrefix` tells endpoints apart.
+model WebhookEndpoint {
+  id           String            @id @default(cuid())
+  url          String
+  secret       String
+  secretPrefix String
+  events       String[]
+  active       Boolean           @default(true)
+  createdById  String?
+  deliveries   WebhookDelivery[]
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([active])
+}
+
+/// One event for one endpoint. Queued by the `webhook_invoice_paid` and `webhook_lead_converted`
+/// database triggers so every code path that pays an invoice or wins a lead is covered. The API sends
+/// it within seconds; the daily job retries a failure up to 3 times. `payload` is the exact JSON body,
+/// fixed on the first attempt so every retry sends the same bytes (jsonb would reorder keys).
+model WebhookDelivery {
+  id             String                @id @default(cuid())
+  endpointId     String
+  endpoint       WebhookEndpoint       @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  event          String
+  entityId       String
+  payload        String?
+  status         WebhookDeliveryStatus @default(PENDING)
+  attempts       Int                   @default(0)
+  lastStatusCode Int?
+  lastError      String?
+  lastAttemptAt  DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime              @default(now())
+
+  @@index([status, attempts])
+  @@index([endpointId, createdAt])
+}
+
+/// F-064 / T-101: an internal knowledge-base article. Drafts (`published` false) are visible only to
+/// people who can write articles; everyone with CRM access reads published ones. `body` is plain text.
+model Article {
+  id          String    @id @default(cuid())
+  title       String
+  body        String
+  published   Boolean   @default(false)
+  publishedAt DateTime?
+  createdById String?
+  updatedById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([published, updatedAt])
+}
+
+enum CampaignStatus {
+  DRAFT
+  SENDING
+  SENT
+}
+
+enum CampaignMemberStatus {
+  PENDING
+  /// Claimed by a send run. Never retried if the run stops here, so nobody is emailed twice.
+  SENDING
+  SENT
+  SKIPPED
+  FAILED
+}
+
+/// F-061: a list of contacts for a one-shot email (T-102) and its send (T-103). Pressing Send moves
+/// DRAFT → SENDING and sets `sentAt`; the daily job emails members in batches and moves it to SENT,
+/// setting `completedAt`, once nobody is left. Members and the email can change only while DRAFT.
+model Campaign {
+  id          String           @id @default(cuid())
+  name        String
+  description String?
+  /// Plain text with `{{tokens}}`; see `CAMPAIGN_TOKENS`. Required before sending.
+  subject     String?
+  body        String?
+  status      CampaignStatus   @default(DRAFT)
+  sentAt      DateTime?
+  completedAt DateTime?
+  sentById    String?
+  createdById String?
+  members     CampaignMember[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+/// One contact on one campaign, at most once (the unique key is what keeps a resumed send from
+/// emailing a contact twice). Whether a member can be reached is read from the contact's current
+/// email when counted, so a contact who gains an email later starts counting.
+model CampaignMember {
+  id                   String               @id @default(cuid())
+  campaignId           String
+  campaign             Campaign             @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contactId            String
+  contact              Contact              @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  status               CampaignMemberStatus @default(PENDING)
+  /// NO_EMAIL, UNSUBSCRIBED, or TRASHED when the send skipped this member.
+  skipReason           String?
+  /// The address used, fixed when the send claims the member.
+  email                String?
+  /// SHA-256 of the member's unsubscribe link token. The raw token is only in the email.
+  unsubscribeTokenHash String?              @unique
+  lastError            String?
+  attemptedAt          DateTime?
+  sentAt               DateTime?
+  addedById            String?
+  createdAt            DateTime             @default(now())
+
+  @@unique([campaignId, contactId])
+  @@index([contactId])
+  @@index([campaignId, status])
+}
+
+/// F-061 / T-103: an address that must not receive campaign email. Keyed by the lowercased
+/// address, so it covers every contact that uses it. Added from an unsubscribe link or by a super
+/// admin; campaign sends skip it.
+model EmailSuppression {
+  id          String   @id @default(cuid())
+  email       String   @unique
+  /// UNSUBSCRIBE_LINK or MANUAL.
+  source      String
+  campaignId  String?
+  createdById String?
+  createdAt   DateTime @default(now())
 }

@@ -8,9 +8,9 @@ import { claimRoundRobinOwner } from "@/lib/assignment.js";
 import {
   contactClientEmail,
   contactInternalEmail,
-  replyClientEmail,
   replyInternalEmail,
 } from "@/lib/email-templates.js";
+import { renderLeadReplyClientEmail } from "@/modules/crm/email-templates.js";
 import { sendClientAndBusinessEmails, sendMail, sendQuietMail } from "@/lib/mailer.js";
 import { PURPOSE_LABELS, BUDGET_LABELS } from "@/modules/calls/calls.constants.js";
 
@@ -87,7 +87,7 @@ export const leadsService = {
 
   async replyToLead(id: string, input: { subject: string; body: string }, sentById?: string) {
     const lead = await this.getLead(id);
-    const client = replyClientEmail({
+    const client = await renderLeadReplyClientEmail({
       name: lead.name,
       subject: input.subject,
       body: input.body,

@@ -1,6 +1,6 @@
 import { Role } from "@prisma/client";
 import { getCompanySettings } from "@/modules/crm/company-settings.js";
-import { invoiceOverdueReminderEmail } from "@/lib/email-templates.js";
+import { renderInvoiceReminderEmail } from "@/modules/crm/email-templates.js";
 import { sendQuietMail } from "@/lib/mailer.js";
 import { prisma } from "@/lib/prisma.js";
 import { invoiceAmountDueCents } from "@/modules/finance/invoice-balance.js";
@@ -107,7 +107,7 @@ export async function sendOverdueReminders(now = new Date()): Promise<SendOverdu
     }
 
     try {
-      const copy = invoiceOverdueReminderEmail({
+      const copy = await renderInvoiceReminderEmail({
         recipientName: recipient.name,
         invoiceNumber: invoice.number ?? "Invoice",
         dueDate: dateOnly(invoice.dueDate),

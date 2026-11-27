@@ -2,6 +2,7 @@ import { env } from "@/config/env.js";
 import { companyContact } from "@/config/company.js";
 import { CALL_DURATION_MIN, STAFF_TIMEZONE } from "@/modules/calls/calls.constants.js";
 import { formatInZone } from "@/lib/timezone.js";
+import { firstNameOf, renderTemplateText, type TemplateValues } from "@/lib/email-template-tokens.js";
 
 export type RenderedEmail = {
   subject: string;
@@ -163,6 +164,8 @@ function renderLayout(input: {
   extraText?: string;
   cta?: { label: string; href: string };
   closing?: string;
+  /** Campaign mail: an unsubscribe link in the footer instead of the "not expecting it" note. */
+  unsubscribeUrl?: string;
 }) {
   const details = input.details?.length ? detailsHtml(input.details) : "";
   const quote = input.quote?.trim()
@@ -233,7 +236,11 @@ function renderLayout(input: {
                 ${escapeHtml(companyContact.email)} · ${escapeHtml(companyContact.phoneDisplay)}<br />
                 ${escapeHtml(companyContact.address)}
               </p>
-              <p style="margin:12px 0 0;color:#8a97ab;font-size:11px;line-height:1.5">This email was sent by Linkerbuddy. If you were not expecting it, you can ignore this message.</p>
+              ${
+                input.unsubscribeUrl
+                  ? `<p style="margin:12px 0 0;color:#8a97ab;font-size:11px;line-height:1.5">You are getting this because you are a Linkerbuddy contact. <a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#8a97ab;text-decoration:underline">Unsubscribe</a> from these emails.</p>`
+                  : `<p style="margin:12px 0 0;color:#8a97ab;font-size:11px;line-height:1.5">This email was sent by Linkerbuddy. If you were not expecting it, you can ignore this message.</p>`
+              }
             </td>
           </tr>
         </table>
@@ -259,6 +266,7 @@ function renderLayout(input: {
     "",
     `${companyContact.name} · ${companyContact.email} · ${companyContact.phoneDisplay}`,
     SITE,
+    input.unsubscribeUrl ? `\nUnsubscribe from these emails: ${input.unsubscribeUrl}` : "",
   ].filter((part) => part !== "");
 
   return { html, text: textParts.join("\n") };
@@ -743,4 +751,124 @@ export function invoiceOverdueReminderEmail(input: InvoiceOverdueReminderEmailFi
     subject: `Reminder: invoice ${input.invoiceNumber} is overdue`,
     ...rendered,
   };
+}
+
+/* ------------------------------------------------------------------------------------------
+ * Stored templates (F-050). The subject and body come from an `EmailTemplate` row; the
+ * branded layout, detail table, and button stay fixed. Callers fall back to the functions
+ * above when there is no row.
+ * ---------------------------------------------------------------------------------------- */
+
+export type StoredTemplate = { subject: string; body: string };
+
+function oneLine(value: string) {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
+function invoiceTemplateValues(input: {
+  recipientName: string;
+  invoiceNumber: string;
+  dueDate: string;
+  totalLabel: string;
+  sellerName: string;
+}): TemplateValues {
+  return {
+    "client.name": input.recipientName,
+    "client.firstName": firstNameOf(input.recipientName),
+    "company.name": input.sellerName,
+    "invoice.number": input.invoiceNumber,
+    "invoice.dueDate": input.dueDate,
+    "invoice.total": input.totalLabel,
+  };
+}
+
+export function invoiceSentEmailFromTemplate(
+  input: InvoiceSentEmailFields,
+  template: StoredTemplate,
+): RenderedEmail {
+  const values: TemplateValues = {
+    ...invoiceTemplateValues(input),
+    "invoice.issueDate": input.issueDate,
+    "invoice.url": input.publicUrl ?? "",
+  };
+  const rendered = renderLayout({
+    preheader: `Invoice ${input.invoiceNumber} from ${input.sellerName} is attached.`,
+    eyebrow: "Invoice",
+    title: `Invoice ${input.invoiceNumber}`,
+    intro: renderTemplateText(template.body, values),
+    details: detailRows(
+      [
+        ["Invoice", input.invoiceNumber, undefined],
+        ["Issued", input.issueDate, undefined],
+        ["Due", input.dueDate, undefined],
+        ["Total", input.totalLabel, undefined],
+      ],
+      true,
+    ),
+    cta: input.publicUrl ? { label: "View invoice", href: input.publicUrl } : undefined,
+  });
+  return { subject: oneLine(renderTemplateText(template.subject, values)), ...rendered };
+}
+
+export function invoiceOverdueReminderEmailFromTemplate(
+  input: InvoiceOverdueReminderEmailFields,
+  template: StoredTemplate,
+): RenderedEmail {
+  const values: TemplateValues = {
+    ...invoiceTemplateValues(input),
+    "invoice.balance": input.balanceLabel,
+  };
+  const rendered = renderLayout({
+    preheader: `Invoice ${input.invoiceNumber} is past due. Balance ${input.balanceLabel}.`,
+    eyebrow: "Payment reminder",
+    title: `Invoice ${input.invoiceNumber} is overdue`,
+    intro: renderTemplateText(template.body, values),
+    details: detailRows(
+      [
+        ["Invoice", input.invoiceNumber, undefined],
+        ["Due", input.dueDate, undefined],
+        ["Invoice total", input.totalLabel, undefined],
+        ["Amount due", input.balanceLabel, undefined],
+      ],
+      true,
+    ),
+  });
+  return { subject: oneLine(renderTemplateText(template.subject, values)), ...rendered };
+}
+
+export function replyClientEmailFromTemplate(
+  input: { name: string; subject: string; body: string; sellerName: string },
+  template: StoredTemplate,
+): RenderedEmail {
+  const values: TemplateValues = {
+    "lead.name": input.name,
+    "lead.firstName": firstNameOf(input.name),
+    "company.name": input.sellerName,
+    "reply.subject": input.subject,
+    "reply.body": input.body,
+  };
+  const subject = oneLine(renderTemplateText(template.subject, values)) || input.subject;
+  const rendered = renderLayout({
+    preheader: "Linkerbuddy has replied to your inquiry.",
+    eyebrow: "Message from Linkerbuddy",
+    title: subject,
+    intro: renderTemplateText(template.body, values),
+  });
+  return { subject, ...rendered };
+}
+
+/**
+ * F-061 / T-103: one campaign email. `subject` and `body` are already rendered plain text; the body
+ * is escaped by the layout. The footer carries the member's unsubscribe link.
+ */
+export function campaignEmail(input: { subject: string; body: string; unsubscribeUrl: string }): RenderedEmail {
+  const subject = input.subject.replace(/\s+/g, " ").trim();
+  const rendered = renderLayout({
+    preheader: subject,
+    eyebrow: "Message from Linkerbuddy",
+    title: subject,
+    intro: input.body,
+    unsubscribeUrl: input.unsubscribeUrl,
+  });
+  return { subject, ...rendered };
 }

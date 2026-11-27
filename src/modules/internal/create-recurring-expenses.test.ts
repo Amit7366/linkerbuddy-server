@@ -10,6 +10,7 @@ const {
   recordAudit,
   getCompanySettings,
   transaction,
+  notifyExpensePending,
 } = vi.hoisted(() => ({
   findMany: vi.fn(),
   queryRaw: vi.fn(),
@@ -20,6 +21,7 @@ const {
   recordAudit: vi.fn(),
   getCompanySettings: vi.fn(),
   transaction: vi.fn(),
+  notifyExpensePending: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma.js", () => ({
@@ -31,13 +33,14 @@ vi.mock("@/lib/prisma.js", () => ({
 
 vi.mock("@/modules/crm/company-settings.js", () => ({ getCompanySettings }));
 vi.mock("@/lib/audit.js", () => ({ recordAudit }));
+vi.mock("@/modules/crm/notifications.js", () => ({ notifyExpensePending }));
 
 import { createRecurringExpenses } from "./create-recurring-expenses.js";
 
 describe("createRecurringExpenses", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getCompanySettings.mockResolvedValue({ timezone: "Asia/Dhaka" });
+    getCompanySettings.mockResolvedValue({ timezone: "Asia/Dhaka", currency: "usd" });
     transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) =>
       fn({
         $queryRaw: queryRaw,
@@ -47,8 +50,9 @@ describe("createRecurringExpenses", () => {
         paymentMethod: { findUnique: methodFindUnique },
       }),
     );
-    categoryFindUnique.mockResolvedValue({ id: "cat-1", active: true });
-    expenseCreate.mockResolvedValue({ id: "exp-1" });
+    categoryFindUnique.mockResolvedValue({ id: "cat-1", active: true, name: "Software" });
+    expenseCreate.mockResolvedValue({ id: "exp-1", vendorName: "AWS", amountCents: 2500, taxCents: 0 });
+    notifyExpensePending.mockResolvedValue({ count: 1 });
     ruleUpdate.mockResolvedValue({});
     recordAudit.mockResolvedValue(undefined);
   });
@@ -82,7 +86,14 @@ describe("createRecurringExpenses", () => {
         status: "PENDING",
         expenseDate: new Date("2026-11-01T00:00:00.000Z"),
       }),
-      select: { id: true },
+      select: { id: true, vendorName: true, amountCents: true, taxCents: true },
+    });
+    expect(notifyExpensePending).toHaveBeenCalledTimes(1);
+    expect(notifyExpensePending).toHaveBeenCalledWith(expect.anything(), {
+      createdById: null,
+      vendorName: "AWS",
+      categoryName: "Software",
+      amountLabel: "$25.00",
     });
     expect(ruleUpdate).toHaveBeenCalledWith({
       where: { id: "rule-1" },

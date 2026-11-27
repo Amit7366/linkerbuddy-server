@@ -13,6 +13,7 @@ import { dashboardRouter } from "@/modules/dashboard/index.js";
 import { crmRouter } from "@/modules/crm/index.js";
 import { financeRouter } from "@/modules/finance/index.js";
 import { publicInvoiceRouter } from "@/modules/finance/public-invoices.routes.js";
+import { unsubscribeRouter } from "@/modules/crm/unsubscribe.js";
 import { internalJobsRouter } from "@/modules/internal/index.js";
 
 const router = Router();
@@ -31,6 +32,8 @@ router.use("/dashboard", dashboardRouter);
 router.use("/crm", crmRouter);
 router.use("/finance", financeRouter);
 router.use("/public/invoices", publicInvoiceRouter);
+// F-061: unsubscribe links in campaign mail. Public; the token in the link is the only key.
+router.use("/public/unsubscribe", unsubscribeRouter);
 router.use("/internal/jobs", internalJobsRouter);
 
 export { router as apiRouter };

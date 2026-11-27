@@ -2,7 +2,9 @@ import type { Prisma } from "@prisma/client";
 import { getCompanySettings } from "@/modules/crm/company-settings.js";
 import { recordAudit } from "@/lib/audit.js";
 import { addOneMonthKey, dateKeyFromUtcDate, utcDateFromKey } from "@/lib/calendar-date.js";
+import { formatMoneyLabel } from "@/lib/money.js";
 import { prisma } from "@/lib/prisma.js";
+import { notifyExpensePending } from "@/modules/crm/notifications.js";
 import { dateKeyInZone } from "@/lib/timezone.js";
 import { safeTimeZone } from "@/modules/finance/overview.js";
 import { parseExpenseRecurringTemplate } from "@/modules/finance/recurring-template.js";
@@ -57,7 +59,7 @@ export async function createRecurringExpenses(now = new Date()): Promise<CreateR
         const template = parseExpenseRecurringTemplate(rule.template);
         const category = await tx.expenseCategory.findUnique({
           where: { id: template.categoryId },
-          select: { id: true, active: true },
+          select: { id: true, active: true, name: true },
         });
         if (!category?.active) {
           throw new Error("Expense category is missing or inactive");
@@ -86,7 +88,7 @@ export async function createRecurringExpenses(now = new Date()): Promise<CreateR
             status: "PENDING",
             createdById: null,
           },
-          select: { id: true },
+          select: { id: true, vendorName: true, amountCents: true, taxCents: true },
         });
 
         const nextRunOn = utcDateFromKey(addOneMonthKey(runOn));
@@ -105,6 +107,13 @@ export async function createRecurringExpenses(now = new Date()): Promise<CreateR
             expenseDate: runOn,
             nextRunOn: dateKeyFromUtcDate(nextRunOn),
           },
+        });
+
+        await notifyExpensePending(tx, {
+          createdById: null,
+          vendorName: expense.vendorName,
+          categoryName: category.name,
+          amountLabel: formatMoneyLabel(expense.amountCents + expense.taxCents, settings.currency),
         });
 
         return true;

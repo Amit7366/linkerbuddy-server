@@ -1,9 +1,11 @@
 import type { Expense, ExpenseStatus, Prisma } from "@prisma/client";
 import { recordAudit } from "@/lib/audit.js";
 import { addOneMonthKey, dateKeyFromUtcDate } from "@/lib/calendar-date.js";
-import { assertCents } from "@/lib/money.js";
+import { assertCents, formatMoneyLabel } from "@/lib/money.js";
 import { prisma } from "@/lib/prisma.js";
 import { AppError } from "@/utils/appError.js";
+import { getCompanySettings } from "@/modules/crm/company-settings.js";
+import { notifyExpensePending } from "@/modules/crm/notifications.js";
 import { requireActiveExpenseCategory } from "./expense-categories.js";
 import type {
   CreateExpenseInput,
@@ -195,6 +197,7 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
 
   await assertOptionalCompany(companyId ?? undefined);
   await assertOptionalOrder(orderId ?? undefined);
+  const { currency } = await getCompanySettings();
 
   return prisma.$transaction(async (tx) => {
     await requireActiveExpenseCategory(input.categoryId, tx);
@@ -256,6 +259,12 @@ export async function createExpense(input: CreateExpenseInput, actor: Actor) {
       entityId: row.id,
       after: { ...snapshot(view), recurringRuleId, repeatMonthly },
       ip: actor.ip,
+    });
+    await notifyExpensePending(tx, {
+      createdById: row.createdById,
+      vendorName: row.vendorName,
+      categoryName: row.category.name,
+      amountLabel: formatMoneyLabel(row.amountCents + row.taxCents, currency),
     });
     return view;
   });

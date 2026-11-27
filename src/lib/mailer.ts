@@ -40,6 +40,8 @@ export async function sendMail(options: {
   html?: string;
   replyTo?: string;
   attachments?: MailAttachment[];
+  /** Extra headers, e.g. `List-Unsubscribe` on campaign mail. */
+  headers?: Record<string, string>;
 }) {
   const transport = getTransport();
   if (!transport) {
@@ -54,6 +56,7 @@ export async function sendMail(options: {
     html: options.html ?? options.text.replace(/\n/g, "<br />"),
     replyTo: options.replyTo,
     attachments: options.attachments,
+    headers: options.headers,
   });
 }
 

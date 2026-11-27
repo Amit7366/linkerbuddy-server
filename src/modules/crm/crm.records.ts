@@ -1,12 +1,14 @@
-import type { CallStatus, FulfillmentStage, LeadStatus, PaymentStatus, Prisma, Role } from "@prisma/client";
+import { Prisma, type CallStatus, type FulfillmentStage, type LeadStatus, type PaymentStatus, type Role } from "@prisma/client";
 import { recordAudit } from "@/lib/audit.js";
 import { allocateNumber } from "@/lib/document-sequence.js";
 import type { RecordScope } from "@/lib/permissions.js";
 import { prisma } from "@/lib/prisma.js";
 import { AppError } from "@/utils/appError.js";
 import { leadScore } from "@/lib/lead-score.js";
+import { whatsappIntegrationStatus } from "@/lib/messaging/provider.js";
 import { writePaymentStatusAdjustment } from "@/modules/finance/ledger.js";
 import { customFieldsByEntity, saveCustomFields, type CustomFieldView } from "./custom-fields.js";
+import { runLeadWonWorkflows } from "./workflow-runner.js";
 
 export const LEAD_STAGES: LeadStatus[] = [
   "NEW",
@@ -175,6 +177,68 @@ export type AccessScope = {
   userId: string;
   scope: RecordScope;
 };
+
+type StageReasons = { wonReason?: string; lostReason?: string; reasonNote?: string };
+
+/** Lead fields a move to `stage` sets, shared by the single and bulk stage changes. */
+function stageData(stage: LeadStatus, reasons: StageReasons): Prisma.LeadUpdateInput {
+  if (stage === "CONVERTED") return { status: stage, isCustomer: true, wonReason: reasons.wonReason, lostReason: null };
+  if (stage === "LOST") return { status: stage, lostReason: reasons.lostReason, wonReason: null };
+  return { status: stage, wonReason: null, lostReason: null };
+}
+
+/** Timeline entry, audit row, and lead-won workflows for one stage move, inside the caller's transaction. */
+async function recordStageChange(
+  tx: Prisma.TransactionClient,
+  input: {
+    lead: { id: string; name: string; ownerId: string | null; companyId: string | null };
+    from: LeadStatus;
+    to: LeadStatus;
+    reasons: StageReasons;
+    actor?: AuditActor;
+    access?: AccessScope;
+    bulk?: boolean;
+  },
+) {
+  const { lead, from, to, reasons, actor, access } = input;
+  const reason = to === "CONVERTED" ? reasons.wonReason : to === "LOST" ? reasons.lostReason : undefined;
+  const reasonNote = reasons.reasonNote?.trim();
+  await tx.crmActivity.create({
+    data: {
+      leadId: lead.id,
+      label: `Pipeline stage moved to ${STAGE_LABEL[to]}`,
+      type: "stage",
+      body: `${STAGE_LABEL[from]} → ${STAGE_LABEL[to]}${reason ? ` · ${reason}` : ""}${reasonNote ? ` — ${reasonNote}` : ""}`,
+      actorId: actor?.actorId ?? null,
+      metadata: {
+        from,
+        to,
+        ...(reason ? { reason } : {}),
+        ...(reasonNote ? { reasonNote } : {}),
+        ...(input.bulk ? { bulk: true } : {}),
+      },
+    },
+  });
+  await recordAudit(tx, {
+    actorId: actor?.actorId,
+    ip: actor?.ip,
+    action: input.bulk ? "lead.stage.bulk" : "lead.stage",
+    entityType: "Lead",
+    entityId: lead.id,
+    before: { status: from },
+    after: { status: to },
+  });
+  if (to === "CONVERTED") {
+    await runLeadWonWorkflows(tx, {
+      leadId: lead.id,
+      leadName: lead.name,
+      ownerId: lead.ownerId,
+      companyId: lead.companyId,
+      actorId: actor?.actorId ?? access?.userId ?? null,
+      ip: actor?.ip ?? null,
+    });
+  }
+}
 
 /** Owner filter for list and detail. Team scope is the caller plus anyone on their teams. */
 export async function ownerWhere(access?: AccessScope): Promise<{ ownerId?: string | { in: string[] } }> {
@@ -482,45 +546,19 @@ export const crmRecords = {
     const nextStatus = stageChanged && input.stage ? input.stage : current.status;
     const nextSource = input.source !== undefined ? input.source?.trim() || current.source : current.source;
     data.score = leadScore({ status: nextStatus, source: nextSource, monthlyBudget: current.monthlyBudget });
-    if (stageChanged && input.stage) {
-      data.status = input.stage;
-      if (input.stage === "CONVERTED") {
-        data.isCustomer = true;
-        data.wonReason = input.wonReason;
-        data.lostReason = null;
-      } else if (input.stage === "LOST") {
-        data.lostReason = input.lostReason;
-        data.wonReason = null;
-      } else {
-        data.wonReason = null;
-        data.lostReason = null;
-      }
-    }
+    if (stageChanged && input.stage) Object.assign(data, stageData(input.stage, input));
     const nextStage = input.stage;
-    const reason = nextStage === "CONVERTED" ? input.wonReason : nextStage === "LOST" ? input.lostReason : null;
-    const reasonNote = input.reasonNote?.trim();
     const lead = await prisma.$transaction(async (tx) => {
       const updated = await tx.lead.update({ where: { id }, data, select: leadSelect });
       if (input.customFields) await saveCustomFields(tx, "Lead", id, input.customFields);
       if (stageChanged && nextStage) {
-        await tx.crmActivity.create({
-          data: {
-            leadId: id,
-            label: `Pipeline stage moved to ${STAGE_LABEL[nextStage]}`,
-            type: "stage",
-            body: `${STAGE_LABEL[current.status]} → ${STAGE_LABEL[nextStage]}${reason ? ` · ${reason}` : ""}${reasonNote ? ` — ${reasonNote}` : ""}`,
-            actorId: actor?.actorId ?? null,
-            metadata: { from: current.status, to: nextStage, ...(reason ? { reason } : {}), ...(reasonNote ? { reasonNote } : {}) },
-          },
-        });
-        await recordAudit(tx, {
-          actorId: actor?.actorId,
-          ip: actor?.ip,
-          action: "lead.stage",
-          entityType: "Lead",
-          entityId: id,
-          before: { status: current.status },
-          after: { status: nextStage },
+        await recordStageChange(tx, {
+          lead: { id, name: updated.name, ownerId: updated.owner?.id ?? null, companyId: updated.companyId },
+          from: current.status,
+          to: nextStage,
+          reasons: input,
+          actor,
+          access,
         });
       } else {
         await tx.crmActivity.create({ data: { leadId: id, label: "Contact details updated" } });
@@ -528,6 +566,57 @@ export const crmRecords = {
       return updated;
     });
     return presentedLead(lead);
+  },
+
+  /**
+   * F-059 / T-094: move up to 100 leads to one stage, all or nothing. Every id must be a lead the
+   * caller may edit under their record scope; if even one is missing or out of scope, nothing
+   * changes. Leads already in the target stage are left as they are.
+   */
+  async bulkUpdateLeadStage(input: BulkLeadStageInput, actor?: AuditActor, access?: AccessScope) {
+    const ids = [...new Set(input.ids)];
+    const owner = await ownerWhere(access);
+    return prisma.$transaction(
+      async (tx) => {
+        // Lock the rows so a concurrent edit cannot slip between the check and the update.
+        await tx.$queryRaw`SELECT "id" FROM "Lead" WHERE "id" IN (${Prisma.join(ids)}) FOR UPDATE`;
+        const leads = await tx.lead.findMany({
+          where: { id: { in: ids }, ...owner },
+          select: { id: true, name: true, status: true, source: true, monthlyBudget: true, ownerId: true, companyId: true },
+        });
+        if (leads.length !== ids.length) {
+          const missing = ids.length - leads.length;
+          throw new AppError(
+            `${missing} of the selected leads ${missing === 1 ? "is" : "are"} not available to you. No leads were changed.`,
+            403,
+            "FORBIDDEN",
+          );
+        }
+        const changed: string[] = [];
+        for (const lead of leads) {
+          if (lead.status === input.stage) continue;
+          await tx.lead.update({
+            where: { id: lead.id },
+            data: {
+              ...stageData(input.stage, input),
+              score: leadScore({ status: input.stage, source: lead.source, monthlyBudget: lead.monthlyBudget }),
+            },
+          });
+          await recordStageChange(tx, {
+            lead: { id: lead.id, name: lead.name, ownerId: lead.ownerId, companyId: lead.companyId },
+            from: lead.status,
+            to: input.stage,
+            reasons: input,
+            actor,
+            access,
+            bulk: true,
+          });
+          changed.push(lead.id);
+        }
+        return { stage: input.stage, changed: changed.length, unchanged: ids.length - changed.length, ids: changed };
+      },
+      { timeout: 30_000 },
+    );
   },
 
   async convertLead(id: string, input: ConvertLeadInput, actor?: AuditActor, access?: AccessScope) {
@@ -572,7 +661,17 @@ export const crmRecords = {
         current.wonReason === input.wonReason &&
         current.lostReason == null &&
         !contact.attachCompany;
+      const wonContext = {
+        leadId: id,
+        leadName: current.name,
+        ownerId: current.ownerId,
+        companyId: company.id,
+        actorId,
+        ip: actor?.ip ?? null,
+      };
       if (unchanged) {
+        // A repeat convert still calls the runner; rules that already ran for this lead are skipped.
+        await runLeadWonWorkflows(tx, wonContext);
         const lead = await tx.lead.findFirst({ where: { id }, select: leadSelect });
         if (!lead) throw new AppError("Lead not found", 404, "NOT_FOUND");
         return lead;
@@ -626,6 +725,7 @@ export const crmRecords = {
         },
         after: { status: "CONVERTED", companyId: company.id, contactId: contact.id, isCustomer: true },
       });
+      await runLeadWonWorkflows(tx, wonContext);
       return lead;
     });
     return presentedLead(lead);
@@ -1175,57 +1275,6 @@ export const crmRecords = {
     return this.updateOrder(id, { stage: next }, actor);
   },
 
-  async reports() {
-    const [leads, quotes, orders, owners] = await Promise.all([
-      prisma.lead.findMany({
-        select: { source: true, status: true, dealValue: true, ownerId: true, owner: { select: { name: true, email: true } } },
-      }),
-      prisma.crmQuote.findMany({ select: { amountCents: true, status: true } }),
-      prisma.order.findMany({
-        select: { totalCents: true, fulfillmentStage: true, status: true, paymentStatus: true },
-      }),
-      prisma.user.findMany({
-        where: { role: { in: ["STAFF", "ADMIN", "SUPER_ADMIN"] } },
-        select: { id: true, name: true, email: true },
-      }),
-    ]);
-    const won = leads.filter((lead) => lead.status === "CONVERTED").length;
-    const lost = leads.filter((lead) => lead.status === "LOST").length;
-    const closed = won + lost;
-    const sourceMap = new Map<string, number>();
-    for (const lead of leads) sourceMap.set(lead.source, (sourceMap.get(lead.source) ?? 0) + 1);
-    const delivered = orders.filter(
-      (order) => order.fulfillmentStage === "DELIVERED" || order.status === "COMPLETE",
-    );
-    return {
-      totalLeads: leads.length,
-      wonRate: leads.length ? Number(((won / leads.length) * 100).toFixed(1)) : 0,
-      closedWinRate: closed ? Math.round((100 * won) / closed) : 0,
-      won,
-      lost,
-      deliveredValue: Math.round(delivered.reduce((sum, order) => sum + order.totalCents, 0) / 100),
-      quoteVolume: Math.round(quotes.reduce((sum, quote) => sum + quote.amountCents, 0) / 100),
-      sources: [...sourceMap.entries()]
-        .map(([source, count]) => ({ source, count }))
-        .sort((a, b) => b.count - a.count),
-      team: owners.map((owner) => {
-        const mine = leads.filter((lead) => lead.ownerId === owner.id);
-        return {
-          name: personLabel(owner),
-          leads: mine.length,
-          won: mine.filter((lead) => lead.status === "CONVERTED").length,
-          openValue: mine
-            .filter((lead) => !["CONVERTED", "LOST"].includes(lead.status))
-            .reduce((sum, lead) => sum + (lead.dealValue ?? 0), 0),
-        };
-      }),
-      fulfillment: FULFILLMENT_STAGES.map((stage) => ({
-        stage: FULFILLMENT_LABEL[stage],
-        count: orders.filter((order) => order.fulfillmentStage === stage).length,
-      })),
-    };
-  },
-
   async listAudit(query: { entityType?: string; entityId?: string; page: number; limit: number }) {
     const where = {
       ...(query.entityType ? { entityType: query.entityType } : {}),
@@ -1285,12 +1334,21 @@ export const crmRecords = {
       ],
       integrations: [
         { name: "Gmail / Microsoft 365", detail: "Thread linking is not connected.", connected: false, label: "Not connected" },
-        { name: "WhatsApp Business", detail: "Opt-in messaging is not connected.", connected: false, label: "Not connected" },
+        whatsappIntegrationStatus(),
         { name: "Website lead forms", detail: "The contact form and booked calls already create leads.", connected: true, label: "Already live" },
         { name: "Billing", detail: "Card checkout is built and switched off. Orders stay unpaid until marked here.", connected: false, label: "Checkout off" },
       ],
     };
   },
+};
+
+export type BulkLeadStageInput = {
+  action: "stage";
+  ids: string[];
+  stage: LeadStatus;
+  wonReason?: string;
+  lostReason?: string;
+  reasonNote?: string;
 };
 
 type ConvertLeadInput = {

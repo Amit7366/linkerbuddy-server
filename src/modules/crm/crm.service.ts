@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma.js";
 import { STAFF_TIMEZONE } from "@/modules/calls/calls.constants.js";
 import { AppError } from "@/utils/appError.js";
 import { ownerWhere, type AccessScope } from "./crm.records.js";
+import { notifyTaskAssigned } from "./notifications.js";
 import type { CrmOverview, CrmTaskItem } from "./crm.types.js";
 
 const OPEN_LEAD_STATUSES: LeadStatus[] = [
@@ -396,28 +397,36 @@ export const crmService = {
     dueOn: string;
     priority: CrmTaskItem["priority"];
     description?: string | null;
-  }): Promise<CrmTaskItem> {
+  }, actorId?: string | null): Promise<CrmTaskItem> {
     if (input.leadId) {
       const lead = await prisma.lead.findUnique({ where: { id: input.leadId } });
       if (!lead) throw new AppError("Lead not found", 404, "NOT_FOUND");
     }
-    const task = await prisma.crmTask.create({
-      data: {
-        title: input.title,
-        leadId: input.leadId || null,
-        ownerId: input.ownerId || null,
-        dueOn: startOfZonedDay(input.dueOn),
-        priority: input.priority,
-        description: input.description?.trim() || null,
-      },
-      include: taskInclude,
-    });
-    if (input.leadId) {
-      await prisma.crmActivity.create({
-        data: { leadId: input.leadId, label: `Follow-up added: ${input.title}` },
-      });
+    if (input.ownerId) {
+      const owner = await prisma.user.findUnique({ where: { id: input.ownerId }, select: { id: true } });
+      if (!owner) throw new AppError("Owner not found", 404, "NOT_FOUND");
     }
-    return toTaskItem(task, calendarKey(new Date()));
+    return prisma.$transaction(async (tx) => {
+      const task = await tx.crmTask.create({
+        data: {
+          title: input.title,
+          leadId: input.leadId || null,
+          ownerId: input.ownerId || null,
+          dueOn: startOfZonedDay(input.dueOn),
+          priority: input.priority,
+          description: input.description?.trim() || null,
+        },
+        include: taskInclude,
+      });
+      if (input.leadId) {
+        await tx.crmActivity.create({
+          data: { leadId: input.leadId, label: `Follow-up added: ${input.title}` },
+        });
+      }
+      const item = toTaskItem(task, calendarKey(new Date()));
+      await notifyTaskAssigned(tx, { ownerId: task.ownerId, actorId, title: item.title, dueOn: item.dueOn });
+      return item;
+    });
   },
 
   async updateTask(
@@ -431,6 +440,7 @@ export const crmService = {
       done?: boolean;
     },
     access?: AccessScope,
+    actorId?: string | null,
   ): Promise<CrmTaskItem> {
     const existing = await prisma.crmTask.findFirst({
       where: { id, ...(await ownerWhere(access)) },
@@ -443,23 +453,29 @@ export const crmService = {
       if (!owner) throw new AppError("Owner not found", 404, "NOT_FOUND");
     }
     const description = input.description === undefined ? undefined : input.description?.trim() || null;
-    const task = await prisma.crmTask.update({
-      where: { id },
-      data: {
-        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
-        ...(input.dueOn !== undefined ? { dueOn: startOfZonedDay(input.dueOn) } : {}),
-        ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
-        ...(input.priority !== undefined ? { priority: input.priority } : {}),
-        ...(description !== undefined ? { description } : {}),
-        ...(input.done === undefined
-          ? {}
-          : input.done
-            ? { done: true, ...(existing.completedAt ? {} : { completedAt: new Date() }) }
-            : { done: false, completedAt: null }),
-      },
-      include: taskInclude,
+    const reassignedTo =
+      input.ownerId !== undefined && input.ownerId !== existing.ownerId ? input.ownerId : null;
+    return prisma.$transaction(async (tx) => {
+      const task = await tx.crmTask.update({
+        where: { id },
+        data: {
+          ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+          ...(input.dueOn !== undefined ? { dueOn: startOfZonedDay(input.dueOn) } : {}),
+          ...(input.ownerId !== undefined ? { ownerId: input.ownerId } : {}),
+          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(description !== undefined ? { description } : {}),
+          ...(input.done === undefined
+            ? {}
+            : input.done
+              ? { done: true, ...(existing.completedAt ? {} : { completedAt: new Date() }) }
+              : { done: false, completedAt: null }),
+        },
+        include: taskInclude,
+      });
+      const item = toTaskItem(task, calendarKey(new Date()));
+      await notifyTaskAssigned(tx, { ownerId: reassignedTo, actorId: actorId ?? access?.userId, title: item.title, dueOn: item.dueOn });
+      return item;
     });
-    return toTaskItem(task, calendarKey(new Date()));
   },
 
   async archiveTask(id: string, access?: AccessScope): Promise<{ id: string; deletedAt: string }> {

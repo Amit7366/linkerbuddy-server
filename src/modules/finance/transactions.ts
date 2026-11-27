@@ -9,13 +9,13 @@ import { requireActivePaymentMethod } from "./payment-methods.js";
 
 type Actor = { actorId?: string | null; ip?: string | null };
 
-const ledgerInclude = {
+export const ledgerInclude = {
   company: { select: { id: true, name: true } },
   paymentMethod: { select: { id: true, name: true } },
   createdBy: { select: { id: true, name: true, email: true } },
 } satisfies Prisma.FinancialTransactionInclude;
 
-type LedgerRow = Prisma.FinancialTransactionGetPayload<{ include: typeof ledgerInclude }>;
+export type LedgerRow = Prisma.FinancialTransactionGetPayload<{ include: typeof ledgerInclude }>;
 
 const CSV_CAP = 5000;
 
@@ -98,7 +98,7 @@ async function searchWhere(q: string): Promise<Prisma.FinancialTransactionWhereI
   return { OR: clauses };
 }
 
-async function buildWhere(query: ListTransactionsQuery): Promise<Prisma.FinancialTransactionWhereInput> {
+export async function buildWhere(query: Pick<ListTransactionsQuery, "q" | "direction" | "category" | "paymentMethodId" | "from" | "to">): Promise<Prisma.FinancialTransactionWhereInput> {
   const filters: Prisma.FinancialTransactionWhereInput[] = [];
   if (query.direction) filters.push({ direction: query.direction });
   if (query.category) filters.push({ category: query.category });
@@ -117,7 +117,7 @@ async function buildWhere(query: ListTransactionsQuery): Promise<Prisma.Financia
   return { AND: filters };
 }
 
-async function sourceLabels(rows: LedgerRow[]) {
+export async function sourceLabels(rows: LedgerRow[]) {
   const paymentIds = rows
     .filter((row) => row.sourceType === "PAYMENT" || row.sourceType === "REFUND")
     .map((row) => row.sourceId);
@@ -164,7 +164,8 @@ async function sourceLabels(rows: LedgerRow[]) {
   return { paymentById, expenseById, creditNoteById };
 }
 
-function present(
+/** One ledger row as the transaction screen shows it. The CSV export (T-097) uses the same view. */
+export function present(
   row: LedgerRow,
   sources: Awaited<ReturnType<typeof sourceLabels>>,
 ): LedgerTransactionView {

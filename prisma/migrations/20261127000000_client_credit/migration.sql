@@ -1,6 +1,3 @@
--- AlterEnum
-ALTER TYPE "PaymentMethodType" ADD VALUE 'CREDIT';
-
 -- CreateTable
 CREATE TABLE "ClientCredit" (
     "companyId" TEXT NOT NULL,

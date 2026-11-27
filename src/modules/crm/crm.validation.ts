@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FulfillmentStage, LeadStatus, PaymentStatus } from "@prisma/client";
+import { BODY_MAX, EMAIL_TEMPLATE_KEYS, SUBJECT_MAX } from "@/lib/email-template-tokens.js";
 
 export const listTasksQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(100),
@@ -121,6 +122,35 @@ export const updateLeadSchema = leadWriteSchema
     }
   });
 
+/** F-059 / T-094: the bulk stage body. Same reason rules as a single stage change. */
+export const BULK_LEAD_LIMIT = 100;
+export const bulkLeadStageSchema = z
+  .object({
+    action: z.literal("stage"),
+    ids: z
+      .array(z.string().min(1).max(64))
+      .min(1, "Select at least one lead")
+      .max(BULK_LEAD_LIMIT, `Select at most ${BULK_LEAD_LIMIT} leads`)
+      .refine((ids) => new Set(ids).size === ids.length, "A lead is selected twice"),
+    stage: z.nativeEnum(LeadStatus),
+    wonReason: z.enum(WON_REASONS).optional(),
+    lostReason: z.enum(LOST_REASONS).optional(),
+    reasonNote: z.string().trim().max(200).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.stage === "CONVERTED" && !value.wonReason) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Choose a won reason", path: ["wonReason"] });
+    }
+    if (value.stage === "LOST" && !value.lostReason) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Choose a lost reason", path: ["lostReason"] });
+    }
+    const other = value.stage === "CONVERTED" ? value.wonReason === "Other" : value.stage === "LOST" && value.lostReason === "Other";
+    if (other && !value.reasonNote) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Add a short note for Other", path: ["reasonNote"] });
+    }
+  });
+
 export const listLeadsQuerySchema = z.object({
   q: z.string().optional(),
   stage: z.nativeEnum(LeadStatus).optional(),
@@ -185,6 +215,19 @@ export const listCrmOrdersQuerySchema = z.object({
   sort: z.enum(["createdAt", "-createdAt"]).default("-createdAt"),
 });
 
+const reportDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a YYYY-MM-DD date")
+  .optional();
+
+export const reportsQuerySchema = z
+  .object({ from: reportDay, to: reportDay })
+  .strict()
+  .refine((value) => !value.from || !value.to || value.from <= value.to, {
+    message: "The start date must be on or before the end date",
+    path: ["to"],
+  });
+
 export const listAuditQuerySchema = z.object({
   entityType: z.string().trim().min(1).max(40).optional(),
   entityId: z.string().trim().min(1).max(80).optional(),
@@ -231,6 +274,49 @@ export const updateCompanySettingsSchema = z
   .refine((value) => Object.keys(value).length > 0, { message: "No settings to update" });
 
 export type UpdateCompanySettingsInput = z.infer<typeof updateCompanySettingsSchema>;
+
+const commentEntityTypeSchema = z.enum(["Lead", "Company", "Invoice"], {
+  message: "Comments are only available on leads, companies, and invoices",
+});
+
+export const commentParentQuerySchema = z.object({
+  entityType: commentEntityTypeSchema,
+  entityId: z.string().min(1),
+});
+
+export const createCommentSchema = z.object({
+  entityType: commentEntityTypeSchema,
+  entityId: z.string().min(1),
+  body: z.string().trim().min(1, "Write a comment first").max(4000, "Comments can be at most 4000 characters"),
+  mentionUserIds: z.array(z.string().min(1)).max(20, "Mention at most 20 people").optional(),
+});
+
+export const listNotificationsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  unread: z
+    .enum(["1", "true", "0", "false"])
+    .optional()
+    .transform((value) => value === "1" || value === "true"),
+});
+
+export const emailTemplateKeyParam = z.object({
+  key: z.enum(EMAIL_TEMPLATE_KEYS, { message: "Unknown email template" }),
+});
+
+export const updateEmailTemplateSchema = z.object({
+  subject: z
+    .string()
+    .trim()
+    .min(1, "Subject is required")
+    .max(SUBJECT_MAX, `Subject must be at most ${SUBJECT_MAX} characters`)
+    .refine((value) => !/[\r\n]/.test(value), "Subject must be one line"),
+  body: z
+    .string()
+    .trim()
+    .min(1, "Body is required")
+    .max(BODY_MAX, `Body must be at most ${BODY_MAX} characters`),
+});
 
 export const createTeamSchema = z.object({
   name: z.string().trim().min(1).max(80),

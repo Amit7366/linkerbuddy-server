@@ -4,15 +4,42 @@ import { authorizePermission, authorizeRoles } from "@/middleware/authorize.js";
 import { validate } from "@/middleware/validate.js";
 import { crmController } from "./crm.controller.js";
 import { receiveCrmFile } from "./files.js";
+import { createWorkflowSchema, updateWorkflowSchema } from "./workflow-definitions.js";
+import { crmSearchQuerySchema } from "./search.js";
+import { apiKeyLeadRoute, createApiKeySchema } from "./api-keys.js";
+import { createWebhookSchema, updateWebhookSchema } from "./webhooks.js";
+import { createArticleSchema, listArticlesQuerySchema, updateArticleSchema } from "./articles.js";
 import {
+  addMembersSchema,
+  createCampaignSchema,
+  listMembersQuerySchema,
+  listSuppressionsQuerySchema,
+  memberParamsSchema,
+  suppressionSchema,
+  updateCampaignSchema,
+} from "./campaigns.js";
+import { quotaMonthQuerySchema, setQuotaSchema } from "./quotas.js";
+import { exportFiltersFit, exportParamsSchema, exportQuerySchema } from "./export.js";
+import { exportRateLimiter } from "@/middleware/rateLimiter.js";
+import { createSavedViewSchema, listSavedViewsQuerySchema } from "./saved-views.js";
+import { createTicketMessageSchema, createTicketSchema, listTicketsQuerySchema, updateTicketSchema } from "./tickets.js";
+import { createSavedReportSchema, runReportSchema, updateSavedReportScheduleSchema } from "./saved-reports.js";
+import {
+  reportsQuerySchema,
   createContactSchema,
   createCompanySchema,
   convertLeadSchema,
   createLeadSchema,
   importLeadsSchema,
+  bulkLeadStageSchema,
   createQuoteSchema,
   createTaskSchema,
   createTeamSchema,
+  emailTemplateKeyParam,
+  listNotificationsQuerySchema,
+  commentParentQuerySchema,
+  createCommentSchema,
+  updateEmailTemplateSchema,
   inventoryQuerySchema,
   listAuditQuerySchema,
   listCompaniesQuerySchema,
@@ -50,11 +77,100 @@ const idParam = z.object({ id: z.string().min(1) });
 const router = Router();
 const permit = authorizePermission;
 
+// F-063: `POST /leads` with `Bearer lb_live_…` is handled by the API key route; any other token
+// falls through to sign-in and the normal lead create below.
+router.post("/leads", apiKeyLeadRoute);
+
 router.use(authenticate);
 
 router.get("/overview", permit("crm:access"), crmController.getOverview);
 router.get("/team", permit("crm:access"), crmController.team);
-router.get("/reports", permit("crm:access"), crmController.reports);
+router.get("/search", permit("crm:access"), validate(crmSearchQuerySchema, "query"), crmController.search);
+// F-062: monthly quotas. Anyone with quotas:read sees what their scope allows; only super admin sets them.
+router.get("/quotas", permit("quotas:read"), validate(quotaMonthQuerySchema, "query"), crmController.listQuotas);
+router.get("/quotas/progress", permit("quotas:read"), validate(quotaMonthQuerySchema, "query"), crmController.quotaProgress);
+router.post("/quotas", permit("quotas:manage"), validate(setQuotaSchema), crmController.setQuota);
+router.delete("/quotas/:id", permit("quotas:manage"), crmController.deleteQuota);
+// F-063: API keys, super admin only. The raw key is returned once, by the POST.
+router.get("/api-keys", permit("apikeys:manage"), crmController.listApiKeys);
+router.post("/api-keys", permit("apikeys:manage"), validate(createApiKeySchema), crmController.issueApiKey);
+router.post("/api-keys/:id/revoke", permit("apikeys:manage"), validate(idParam, "params"), crmController.revokeApiKey);
+// F-063: outbound webhooks, super admin only. The signing secret is returned once, by the POST.
+router.get("/webhooks", permit("webhooks:manage"), crmController.listWebhooks);
+router.post("/webhooks", permit("webhooks:manage"), validate(createWebhookSchema), crmController.createWebhook);
+router.patch("/webhooks/:id", permit("webhooks:manage"), validate(idParam, "params"), validate(updateWebhookSchema), crmController.updateWebhook);
+router.delete("/webhooks/:id", permit("webhooks:manage"), validate(idParam, "params"), crmController.deleteWebhook);
+router.get("/webhooks/:id/deliveries", permit("webhooks:manage"), validate(idParam, "params"), crmController.listWebhookDeliveries);
+// F-065: CSV export, super admin only. Validated before the limiter so a typo does not spend the budget.
+router.get(
+  "/export/:entity",
+  permit("data:export"),
+  validate(exportParamsSchema, "params"),
+  validate(exportQuerySchema, "query"),
+  exportFiltersFit,
+  exportRateLimiter,
+  crmController.exportCsv,
+);
+router.get("/reports", permit("crm:access"), validate(reportsQuerySchema, "query"), crmController.reports);
+router.get("/reports/saved", permit("reports:custom"), crmController.listSavedReports);
+router.post("/reports/saved", permit("reports:custom"), validate(createSavedReportSchema), crmController.createSavedReport);
+router.post("/reports/run", permit("reports:custom"), validate(runReportSchema), crmController.runReport);
+router.get("/reports/saved/:id/run", permit("reports:custom"), validate(idParam, "params"), crmController.runSavedReport);
+router.delete("/reports/saved/:id", permit("reports:custom"), validate(idParam, "params"), crmController.deleteSavedReport);
+// F-061: campaign lists, super admin only. Nothing here sends mail (T-103 does, from the daily job).
+router.get("/campaigns", permit("campaigns:manage"), crmController.listCampaigns);
+// Unsubscribed addresses. Declared before `/campaigns/:id` so the path is not read as an id.
+router.get("/campaigns/unsubscribes", permit("campaigns:manage"), validate(listSuppressionsQuerySchema, "query"), crmController.listSuppressions);
+router.post("/campaigns/unsubscribes", permit("campaigns:manage"), validate(suppressionSchema), crmController.addSuppression);
+router.delete("/campaigns/unsubscribes/:id", permit("campaigns:manage"), validate(idParam, "params"), crmController.removeSuppression);
+router.post("/campaigns", permit("campaigns:manage"), validate(createCampaignSchema), crmController.createCampaign);
+router.get("/campaigns/:id", permit("campaigns:manage"), validate(idParam, "params"), crmController.getCampaign);
+router.patch("/campaigns/:id", permit("campaigns:manage"), validate(idParam, "params"), validate(updateCampaignSchema), crmController.updateCampaign);
+router.delete("/campaigns/:id", permit("campaigns:manage"), validate(idParam, "params"), crmController.deleteCampaign);
+// Queues the campaign for the daily job; nothing is emailed by this request.
+router.post("/campaigns/:id/send", permit("campaigns:manage"), validate(idParam, "params"), crmController.sendCampaign);
+router.get(
+  "/campaigns/:id/members",
+  permit("campaigns:manage"),
+  validate(idParam, "params"),
+  validate(listMembersQuerySchema, "query"),
+  crmController.listCampaignMembers,
+);
+router.post("/campaigns/:id/members", permit("campaigns:manage"), validate(idParam, "params"), validate(addMembersSchema), crmController.addCampaignMembers);
+router.delete("/campaigns/:id/members/:contactId", permit("campaigns:manage"), validate(memberParamsSchema, "params"), crmController.removeCampaignMember);
+// F-064: knowledge base. Everyone in the CRM reads published articles; writers also see drafts.
+router.get("/articles", permit("crm:access"), validate(listArticlesQuerySchema, "query"), crmController.listArticles);
+router.get("/articles/:id", permit("crm:access"), validate(idParam, "params"), crmController.getArticle);
+router.post("/articles", permit("articles:write"), validate(createArticleSchema), crmController.createArticle);
+router.patch("/articles/:id", permit("articles:write"), validate(idParam, "params"), validate(updateArticleSchema), crmController.updateArticle);
+router.delete("/articles/:id", permit("articles:write"), validate(idParam, "params"), crmController.deleteArticle);
+router.get("/tickets", permit("tickets:read"), validate(listTicketsQuerySchema, "query"), crmController.listTickets);
+router.post("/tickets", permit("tickets:write"), validate(createTicketSchema), crmController.createTicket);
+router.get("/tickets/:id", permit("tickets:read"), validate(idParam, "params"), crmController.getTicket);
+router.patch(
+  "/tickets/:id",
+  permit("tickets:write"),
+  validate(idParam, "params"),
+  validate(updateTicketSchema),
+  crmController.updateTicket,
+);
+router.post(
+  "/tickets/:id/messages",
+  permit("tickets:write"),
+  validate(idParam, "params"),
+  validate(createTicketMessageSchema),
+  crmController.addTicketMessage,
+);
+router.get("/views", permit("crm:access"), validate(listSavedViewsQuerySchema, "query"), crmController.listSavedViews);
+router.post("/views", permit("crm:access"), validate(createSavedViewSchema), crmController.saveView);
+router.delete("/views/:id", permit("crm:access"), validate(idParam, "params"), crmController.deleteSavedView);
+router.patch(
+  "/reports/saved/:id/schedule",
+  permit("reports:custom"),
+  validate(idParam, "params"),
+  validate(updateSavedReportScheduleSchema),
+  crmController.updateSavedReportSchedule,
+);
 router.get("/settings", permit("settings:admin"), crmController.settings);
 router.get("/settings/company", permit("crm:access"), crmController.getCompanySettings);
 router.patch(
@@ -62,6 +178,51 @@ router.patch(
   permit("settings:admin"),
   validate(updateCompanySettingsSchema),
   crmController.updateCompanySettings,
+);
+router.get("/comments", permit("crm:access"), validate(commentParentQuerySchema, "query"), crmController.listComments);
+router.get(
+  "/comments/mentionable",
+  permit("crm:access"),
+  validate(commentParentQuerySchema, "query"),
+  crmController.listMentionable,
+);
+router.post("/comments", permit("crm:access"), validate(createCommentSchema), crmController.createComment);
+router.get(
+  "/notifications",
+  permit("crm:access"),
+  validate(listNotificationsQuerySchema, "query"),
+  crmController.listNotifications,
+);
+router.post("/notifications/read-all", permit("crm:access"), crmController.markAllNotificationsRead);
+router.post(
+  "/notifications/:id/read",
+  permit("crm:access"),
+  validate(idParam, "params"),
+  crmController.markNotificationRead,
+);
+router.get("/workflows", permit("settings:admin"), crmController.listWorkflows);
+router.post("/workflows", permit("settings:admin"), validate(createWorkflowSchema), crmController.createWorkflow);
+router.patch(
+  "/workflows/:id",
+  permit("settings:admin"),
+  validate(idParam, "params"),
+  validate(updateWorkflowSchema),
+  crmController.updateWorkflow,
+);
+router.delete("/workflows/:id", permit("settings:admin"), validate(idParam, "params"), crmController.deleteWorkflow);
+router.get("/settings/email-templates", permit("settings:admin"), crmController.listEmailTemplates);
+router.put(
+  "/settings/email-templates/:key",
+  permit("settings:admin"),
+  validate(emailTemplateKeyParam, "params"),
+  validate(updateEmailTemplateSchema),
+  crmController.updateEmailTemplate,
+);
+router.delete(
+  "/settings/email-templates/:key",
+  permit("settings:admin"),
+  validate(emailTemplateKeyParam, "params"),
+  crmController.resetEmailTemplate,
 );
 router.get("/settings/assignment", authorizeRoles("SUPER_ADMIN"), crmController.getAssignment);
 router.put(
@@ -216,6 +377,7 @@ router.post(
   crmController.importLeads,
 );
 router.post("/leads", permit("leads:write"), validate(createLeadSchema), crmController.createLead);
+router.post("/leads/bulk", permit("leads:write"), validate(bulkLeadStageSchema), crmController.bulkLeadStage);
 router.get("/leads/:id", permit("leads:read"), validate(idParam, "params"), crmController.getLead);
 router.patch(
   "/leads/:id",

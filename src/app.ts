@@ -6,7 +6,7 @@ import { corsOptions } from "@/config/cors.js";
 import { env } from "@/config/env.js";
 import { apiRouter } from "@/routes/index.js";
 import { ordersController } from "@/modules/orders/orders.controller.js";
-import { globalRateLimiter } from "@/middleware/rateLimiter.js";
+import { globalRateLimiter, signedInRateLimiter } from "@/middleware/rateLimiter.js";
 import { requestLogger } from "@/middleware/requestLogger.js";
 import { errorHandler, notFound } from "@/middleware/errorHandler.js";
 
@@ -33,6 +33,7 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: "100kb" }));
   app.use(cookieParser());
   app.use(globalRateLimiter);
+  app.use(signedInRateLimiter);
 
   app.get("/", (_req, res) => {
     res.json({

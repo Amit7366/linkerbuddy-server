@@ -13,7 +13,7 @@ type SequenceRow = {
  */
 export async function allocateNumber(
   tx: Prisma.TransactionClient,
-  key: "quote" | "invoice" | "receipt" | "credit_note",
+  key: "quote" | "invoice" | "receipt" | "credit_note" | "ticket",
 ): Promise<string> {
   let current = await lockSequence(tx, key);
   if (!current && key === "quote") {
@@ -30,6 +30,10 @@ export async function allocateNumber(
   }
   if (!current && key === "credit_note") {
     await ensureCreditNoteSequence(tx);
+    current = await lockSequence(tx, key);
+  }
+  if (!current && key === "ticket") {
+    await ensureTicketSequence(tx);
     current = await lockSequence(tx, key);
   }
   if (!current) {
@@ -110,6 +114,14 @@ async function ensureCreditNoteSequence(tx: Prisma.TransactionClient) {
   await tx.$executeRaw`
     INSERT INTO "DocumentSequence" ("key", "prefix", "nextNumber", "padding", "updatedAt")
     VALUES ('credit_note', 'CN', 1, 3, CURRENT_TIMESTAMP)
+    ON CONFLICT ("key") DO NOTHING
+  `;
+}
+
+async function ensureTicketSequence(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`
+    INSERT INTO "DocumentSequence" ("key", "prefix", "nextNumber", "padding", "updatedAt")
+    VALUES ('ticket', 'TKT', 1, 3, CURRENT_TIMESTAMP)
     ON CONFLICT ("key") DO NOTHING
   `;
 }
